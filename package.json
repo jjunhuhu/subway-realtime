@@ -1,0 +1,8 @@
+{
+  "name": "subway-realtime",
+  "version": "1.0.0",
+  "private": true,
+  "description": "서울 지하철 실시간 도착정보 중계 서버 + 지하철 페이지",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}
