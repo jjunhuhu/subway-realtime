@@ -50,14 +50,31 @@ function rtNote(n,Gs){const d=RTON&&RTC[n]&&RTC[n].d,any=Gs.some(g=>g.rt||g.end)
  if(any){const els=Gs.filter(g=>g.rt).flatMap(g=>g.t.map(t=>t.el)),a=Math.round(els.length?Math.min(...els):(Date.now()-d.rcv)/1000);return `<p class="note">※ <span class="rtp rtq">● 실시간</span> 표시가 붙은 칸은 서울시 실시간 도착정보예요 (약 ${a}초 전 정보). 표시가 없는 칸은 배차 간격과 첫차·막차로 계산한 값이에요.</p>`}
  const why=d&&!d.ok?({limit:'오늘 실시간 조회 한도를 다 써서',key:'실시간 인증키가 맞지 않아서',net:'실시간 서버에 연결되지 않아서',api:'서울시 실시간 정보를 받지 못해서'})[d.reason]:'';
  return `<p class="note">※ ${why?why+' ':''}실제 실시간 위치가 아니라, 노선별 실제 운행 계통(행선지)·배차 간격·첫차/막차를 본떠 계산한 도착 정보입니다.</p>`}
-// ===== 실시간 열차 위치: 노선 칩으로 한 노선만 보면서 확대해 있을 때, 30초마다 그 노선 열차를 진짜 위치로 그림 =====
-const RTP={k:0,f:0,busy:false,d:null},rtpEl=new Map();
-const rtpCov=k=>!!k&&Object.values(RTID).includes(+k)&&!L[k].boat&&LREG(k)=='수도권';
-function rtpWant(){return RTON&&!hmode&&rtpCov(flt)&&tOn&&svg.classList.contains('z')&&document.visibilityState!='hidden'}
-setInterval(()=>{if(!rtpWant())return;const k=flt;if(RTP.k!=k){RTP.k=k;RTP.d=null;RTP.f=0}
- if(RTP.busy||Date.now()-RTP.f<30000)return;RTP.busy=true;
- fetch('api/positions?line='+encodeURIComponent(L[k].n),{cache:'no-store'}).then(r=>r.json()).then(j=>{j.rcv=Date.now();if(RTP.k==k)RTP.d=j}).catch(()=>{}).finally(()=>{RTP.busy=false;RTP.f=Date.now();window.TQ&&TQ()})},1000);
-function rtpOn(k){return !!k&&RTON&&!hmode&&RTP.k==k&&!!RTP.d&&RTP.d.ok&&Date.now()-RTP.d.rcv<90000}
+// ===== 실시간 열차 위치: 확대해 있을 때 화면에 보이는 노선의 열차를 진짜 위치로 그림 =====
+// 노선 하나만 볼 때: 그 노선을 30초마다. 전체 보기: 화면 가운데에서 가까운 노선 4개까지를 1분마다 (하루 조회 한도 아끼기)
+const RTPMAX=4,RTPD={},rtpEl=new Map();let RTPV=[],RTPVk='';
+const rtpCov=k=>!!k&&!!L[k]&&Object.values(RTID).includes(+k)&&!L[k].boat&&LREG(k)=='수도권';
+function rtpBase(){return RTON&&!hmode&&tOn&&svg.classList.contains('z')&&document.visibilityState!='hidden'&&!FOL&&!RIDE}
+// 화면(x0~x1, y0~y1)을 지나가는 노선. 가운데에서 가까운 순서로 RTPMAX개까지
+function rtpVis(x0,y0,x1,y1){const key=[x0,y0,x1,y1].map(v=>Math.round(v/15)).join(',')+'|'+flt;if(key==RTPVk)return RTPV;RTPVk=key;
+ if(flt)return RTPV=rtpCov(flt)?[+flt]:[];
+ const cx=(x0+x1)/2,cy=(y0+y1)/2,out=[];
+ for(const k of new Set(Object.values(RTID))){if(!rtpCov(k)||!ADJ[k])continue;let best=Infinity;const g=ADJ[k];
+  for(const s in g){const p=P[s];if(!p)continue;for(const v of g[s]){const q=P[v];if(!q||v<s)continue;
+   if(Math.max(p[0],q[0])<x0||Math.min(p[0],q[0])>x1||Math.max(p[1],q[1])<y0||Math.min(p[1],q[1])>y1)continue;
+   const dx=q[0]-p[0],dy=q[1]-p[1],t=Math.max(0,Math.min(1,((cx-p[0])*dx+(cy-p[1])*dy)/((dx*dx+dy*dy)||1))),d=Math.hypot(p[0]+dx*t-cx,p[1]+dy*t-cy);if(d<best)best=d}}
+  if(best<Infinity)out.push([k,best])}
+ return RTPV=out.sort((a,b)=>a[1]-b[1]).slice(0,RTPMAX).map(a=>a[0])}
+const rtpIv=()=>flt?30000:60000,rtpFresh=()=>flt?90000:150000;
+setInterval(()=>{if(!rtpBase())return;RTPV.forEach(k=>{const c=RTPD[k]=RTPD[k]||{f:0,busy:false,d:null};if(c.busy||Date.now()-c.f<rtpIv())return;c.busy=true;
+ fetch('api/positions?line='+encodeURIComponent(L[k].n),{cache:'no-store'}).then(r=>r.json()).then(j=>{j.rcv=Date.now();c.d=j}).catch(()=>{}).finally(()=>{c.busy=false;c.f=Date.now();window.TQ&&TQ()})})},1000);
+const rtpRows=k=>(RTPD[k].d.rows||[]).filter(x=>RTID[x.subwayId]==k&&(+x._age||0)<590);
+// 낮에 열차가 하나도 안 오면 실시간 정보가 빠진 걸로 보고 계산 위치를 그대로 둠. 밤(23시~5시 반)에는 운행이 끝난 걸로 보고 비워 둠
+const rtpLate=()=>{const d=new Date(),h=d.getHours()+d.getMinutes()/60;return h>=23||h<5.5};
+const rtpGot=k=>{const c=RTPD[k];return !!c&&!!c.d&&c.d.ok&&Date.now()-c.d.rcv<rtpFresh()};
+const rtpOk=k=>rtpGot(k)&&(rtpLate()||rtpRows(k).length>0);
+// 실시간 정보가 있는 노선들 (이 노선들은 계산한 열차 대신 실시간 열차를 그림)
+function rtpKeys(f,x0,y0,x1,y1){if(!rtpBase())return null;const s=new Set(rtpVis(x0,y0,x1,y1).filter(rtpOk));return s.size?s:null}
 // 열차가 지금 있는 역과 상태(진입·도착·출발·전역 출발)로 지도 위 자리를 정함
 function rtpPlace(k,x){const s=rtPN(x.statnNm),g=ADJ[k];if(!P[s]||!g||!g[s])return null;
  const nb=[...g[s]],up=String(x.updnLine||''),a=L[k].a,i=L[k].loop?a.indexOf(s):-1;let nx=null,pv=null;
@@ -67,17 +84,26 @@ function rtpPlace(k,x){const s=rtPN(x.statnNm),g=ADJ[k];if(!P[s]||!g||!g[s])retu
  if(st=='0'&&pv)q=lp(pv,s,.8);else if(st=='2'&&nx)q=lp(s,nx,.2);else if(st=='3'&&pv)q=lp(pv,s,.4);
  else{const h=nx?lp(s,nx,0):pv?lp(pv,s,1):[0,0,1,0];q=[P[s][0],P[s][1],h[2],h[3]]}
  return {x:q[0],y:q[1],dx:q[2],dy:q[3],s}}
-function rtpDraw(k,x0,y0,x1,y1){const seen=new Set(),l=L[k];
- (RTP.d.rows||[]).forEach(x=>{if(RTID[x.subwayId]!=k||(+x._age||0)>=590)return;const p=rtpPlace(k,x);if(!p)return;const key=x.trainNo+'|'+x.updnLine;if(seen.has(key))return;seen.add(key);
+function rtpDrawAll(S,x0,y0,x1,y1){const seen=new Set();
+ if(S)for(const k of S){const l=L[k];rtpRows(k).forEach(x=>{const p=rtpPlace(k,x);if(!p)return;const key=k+'|'+x.trainNo+'|'+x.updnLine;if(seen.has(key))return;seen.add(key);
   const L2=Math.hypot(p.dx,p.dy)||1,X=p.x-p.dy/L2*2.6,Y=p.y+p.dx/L2*2.6;let el=rtpEl.get(key);
   if(X<x0||X>x1||Y<y0||Y>y1){if(el)el.style.display='none';return}
   if(!el){el=mk('g',{class:'trn rtt'},trg);el.style.transition='none';const g=mk('g',{class:'tn'},el);mk('circle',{class:'rtr',r:9.5},g);mk('circle',{r:9,fill:'transparent'},g);const rt=el._r=mk('g',{},g);
    mk('rect',{class:'td',x:-6.5,y:-3.6,width:13,height:7.2,rx:3.6,fill:l.c,stroke:'#16191d','stroke-width':1.3},rt);mk('circle',{cx:3.8,cy:0,r:1.5,fill:'#fff'},rt);
    if(x.directAt=='1'||x.directAt=='7'){el.classList.add('ex');mk('text',{class:'exl',y:2.2},g).textContent='급'}rtpEl.set(key,el);requestAnimationFrame(()=>requestAnimationFrame(()=>{el.style.transition=''}))}
-  el._x=x;el._s=p.s;el.style.display='';el.style.transform=`translate(${X.toFixed(1)}px,${Y.toFixed(1)}px)`;el._r.setAttribute('transform',`rotate(${(Math.atan2(p.dy,p.dx)*57.2958).toFixed(0)})`)});
+  el._x=x;el._k=k;el._s=p.s;el.style.display='';el.style.transform=`translate(${X.toFixed(1)}px,${Y.toFixed(1)}px)`;el._r.setAttribute('transform',`rotate(${(Math.atan2(p.dy,p.dx)*57.2958).toFixed(0)})`)})}
  for(const [key,el] of rtpEl)if(!seen.has(key)){el.remove();rtpEl.delete(key)}}
-function rtpClear(){if(!rtpEl.size)return;for(const el of rtpEl.values())el.remove();rtpEl.clear()}
-function rtpLeg(){const e=$('rtleg');if(!e)return;const on=rtpOn(flt)&&tOn&&svg.classList.contains('z');e.hidden=!on;if(!on)return;
- const rs=(RTP.d.rows||[]).filter(x=>RTID[x.subwayId]==flt&&(+x._age||0)<590),n=new Set(rs.map(x=>x.trainNo)).size,a=Math.round((Date.now()-RTP.d.rcv)/1000+(rs.length?Math.min(...rs.map(x=>+x._age||0)):0));
- e.textContent=n?`● ${L[flt].n} 실시간 위치 · 열차 ${n}대 · ${a}초 전`:`● ${L[flt].n} 실시간: 지금 다니는 열차가 없어요`}
-function rtTap(el){const x=el._x||{},st={0:'진입',1:'도착',2:'출발',3:'전역 출발'}[x.trainSttus]||'';toast(`${L[flt]?L[flt].n:''} ${rtPN(x.statnTnm)}행 · ${x.trainNo}열차 · 지금 ${rtPN(x.statnNm)} ${st}`,3500);if(el._s)open(el._s)}
+// (예전 페이지와 맞추기)
+function rtpOn(k){const s=rtpBase()&&k?new Set(rtpVis(vb.x-80,vb.y-80,vb.x+vb.w+80,vb.y+vb.h+80).filter(rtpOk)):null;return !!s&&s.has(+k)}
+function rtpDraw(k,x0,y0,x1,y1){rtpDrawAll(new Set([+k]),x0,y0,x1,y1)}
+function rtpClear(){if(rtpEl.size)rtpDrawAll(null)}
+// 오른쪽 위 안내: 어느 노선이 실시간인지, 몇 초 전 정보인지
+function rtpLeg(){const e=$('rtleg');if(!e)return;const on=rtpBase();let t='';
+ if(on){const ks=RTPV.filter(rtpOk),bad=RTPV.map(k=>RTPD[k]&&RTPD[k].d).find(d=>d&&!d.ok);
+  if(ks.length){const rs=ks.flatMap(rtpRows),n=new Set(rs.map(x=>x.subwayId+x.trainNo)).size,a=Math.round(Math.min(...ks.map(k=>(Date.now()-RTPD[k].d.rcv)/1000))+(rs.length?Math.min(...rs.map(x=>+x._age||0)):0));
+   t=flt?(n?`● ${L[flt].n} 실시간 위치 · 열차 ${n}대 · ${a}초 전`:`● ${L[flt].n} 실시간: 지금 다니는 열차가 없어요`)
+    :`● 실시간 위치: ${ks.map(k=>L[k].n).join('·')} · ${a}초 전`+(n?'':' · 다니는 열차 없음')}
+  else if(bad&&bad.reason=='limit')t='열차 위치: 계산값 (오늘 실시간 조회 한도를 다 썼어요)';
+  else if(RTPV.some(rtpGot))t='열차 위치: 계산값 (지금 실시간 정보가 안 와요)'}
+ e.hidden=!t;if(t&&e.textContent!=t)e.textContent=t}
+function rtTap(el){const x=el._x||{},k=el._k,st={0:'진입',1:'도착',2:'출발',3:'전역 출발'}[x.trainSttus]||'';toast(`${L[k]?L[k].n:''} ${rtPN(x.statnTnm)}행 · ${x.trainNo}열차 · 지금 ${rtPN(x.statnNm)} ${st}`,3500);if(el._s)open(el._s)}
