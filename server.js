@@ -1,7 +1,7 @@
 // 서울 지하철 실시간 도착정보 중계 서버 + 게임 전체 랭킹 저장
 // Node.js 18 이상이면 따로 설치할 패키지 없이 `node server.js`로 바로 돌아가요.
 //
-//  GET  /                    → index.html (지하철 페이지)
+//  GET  /                    → index.html (지하철 페이지. page-patch.json이 있으면 바뀐 부분을 덧입혀서)
 //  GET  /rt.js                → 실시간 기능 코드 (페이지가 불러 씀)
 //  GET  /manifest.webmanifest, /icon-*.png, /sw.js → 홈 화면에 추가했을 때 앱처럼 열리게
 //  GET  /api/arrivals?st=강남  → 서울시 실시간 도착정보를 받아 그대로 넘겨줌 (역마다 잠깐 저장해 두고 돌려씀)
@@ -200,7 +200,7 @@ http.createServer(async (req, res) => {
     const p = u.pathname;
 
     if (req.method === 'GET' && (p === '/' || p === '/index.html')) {
-      return fs.readFile(PAGE, (e, buf) => e ? send(res, 500, 'index.html을 찾을 수 없어요', 'text/plain; charset=utf-8') : send(res, 200, buf, 'text/html; charset=utf-8'));
+      return fs.readFile(PAGE, (e, buf) => e ? send(res, 500, 'index.html을 찾을 수 없어요', 'text/plain; charset=utf-8') : send(res, 200, patchPage(buf), 'text/html; charset=utf-8'));
     }
 
     // 실시간 기능 파일 (이것만 바꾸면 실시간 관련 수정이 반영돼요)
@@ -250,6 +250,32 @@ http.createServer(async (req, res) => {
   console.log(KEY ? '✅ 실시간 인증키가 들어 있어요' : '⚠️  SEOUL_API_KEY가 없어서 도착 정보는 계산값으로만 보여줘요 (.env 파일에 넣어 주세요)');
   if (POS_KEY && POS_KEY !== KEY) console.log('✅ 열차 위치용 인증키도 따로 들어 있어요 (하루 한도를 따로 써요)');
 });
+
+// ---------- 페이지 고친 부분 덧입히기 ----------
+// 저장소의 index.html이 page-patch.json에 적힌 예전 판(base)이면, 바뀐 부분만 덧입혀서 새 판으로 보내요.
+// 결과가 적힌 새 판(result)과 똑같을 때만 쓰고, 조금이라도 다르면 원래 파일을 그대로 보내요.
+// 새 index.html을 통째로 올리면 base와 달라지니 그 파일을 그대로 보내요 (page-patch.json은 지워도 돼요).
+const blobSha = b => require('crypto').createHash('sha1').update(`blob ${b.length}\0`).update(b).digest('hex');
+let patched = null; // { from, buf }
+function patchPage(buf) {
+  try {
+    if (patched && patched.from.equals(buf)) return patched.buf;
+    const P = readJSON(path.join(ROOT, 'page-patch.json'), null);
+    if (!P || !Array.isArray(P.ops) || blobSha(buf) !== P.base) return buf;
+    const out = []; let at = 0;
+    for (const [s, e, r] of P.ops) {
+      if (!(s >= at && e >= s && e <= buf.length)) return buf;
+      out.push(buf.subarray(at, s), Buffer.from(r, 'utf8')); at = e;
+    }
+    out.push(buf.subarray(at));
+    const nb = Buffer.concat(out);
+    if (blobSha(nb) !== P.result) return buf;
+    patched = { from: buf, buf: nb };
+    return nb;
+  } catch (e) {
+    return buf;
+  }
+}
 
 // ---------- 작은 도우미 ----------
 function loadEnv(f) {
