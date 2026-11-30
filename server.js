@@ -5,7 +5,7 @@
 //  GET  /rt.js                → 실시간 기능 코드 (페이지가 불러 씀)
 //  GET  /manifest.webmanifest, /icon-*.png, /sw.js → 홈 화면에 추가했을 때 앱처럼 열리게
 //  GET  /api/arrivals?st=강남  → 서울시 실시간 도착정보를 받아 그대로 넘겨줌 (역마다 잠깐 저장해 두고 돌려씀)
-//  GET  /api/arrivals?ping=1  → 서버가 켜져 있는지, 인증키가 들어 있는지
+//  GET  /api/arrivals?ping=1  → 서버가 켜져 있는지, 인증키가 들어 있는지 (렌더에선 서버가 10분마다 스스로 불러서 안 잠들게 함)
 //  GET  /api/positions?line=7호선 → 그 노선 열차들이 지금 어느 역에 있는지 (노선마다 잠깐 저장해 두고 돌려씀)
 //  GET  /api/ranks            → 게임 전체 랭킹
 //  POST /api/ranks            → 게임 기록 올리기
@@ -250,6 +250,13 @@ http.createServer(async (req, res) => {
   console.log(KEY ? '✅ 실시간 인증키가 들어 있어요' : '⚠️  SEOUL_API_KEY가 없어서 도착 정보는 계산값으로만 보여줘요 (.env 파일에 넣어 주세요)');
   if (POS_KEY && POS_KEY !== KEY) console.log('✅ 열차 위치용 인증키도 따로 들어 있어요 (하루 한도를 따로 써요)');
 });
+
+// 렌더 무료 서버는 15분 동안 아무도 안 들어오면 잠들어요. 렌더에서 돌 때는 10분마다 자기 주소를 한 번 불러서 깨워 둬요.
+// (서버가 켜져 있는지만 묻는 거라 서울시 조회 한도는 안 써요. 끄려면 렌더 환경 변수에 KEEP_AWAKE=0)
+const SELF = (process.env.RENDER_EXTERNAL_URL || '').replace(/\/$/, '');
+if (SELF && process.env.KEEP_AWAKE !== '0') {
+  setInterval(() => { fetch(SELF + '/api/arrivals?ping=1', { cache: 'no-store' }).catch(() => {}); }, (+process.env.KEEP_AWAKE_MIN || 10) * 60e3);
+}
 
 // ---------- 페이지 고친 부분 덧입히기 ----------
 // 저장소의 index.html이 page-patch.json에 적힌 예전 판(base)이면, 바뀐 부분만 덧입혀서 새 판으로 보내요.
