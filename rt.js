@@ -9,17 +9,22 @@ let RTON=false;const RTC={};
 const RTNM={'장자호수공원':'장자못','뚝섬유원지':'자양','세종왕릉':'세종대왕릉','4.19 민주묘지':'4·19민주묘지','서울':'서울역','응암순환(상선)':'응암'};
 const rtPN=s=>{s=String(s||'').trim();if(RTNM[s])return RTNM[s];if(ST[s])return s;const i=/\((.*?)\)/.exec(s),b=s.replace(/\(.*?\)/g,'').trim();return ST[b]?b:i&&ST[i[1]]?i[1]:/역$/.test(s)&&ST[s.slice(0,-1)]?s.slice(0,-1):s};
 const rte=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-(async()=>{try{const r=await fetch('api/arrivals?ping=1',{cache:'no-store'});if(!r.ok)return;const j=await r.json();RTON=!!(j&&j.rt&&j.key);if(RTON&&cur)render()}catch(e){}})();
-function rtGet(n){if(!RTON||!ST[n]||SREG(n)!='수도권'||ST[n].every(k=>L[k].boat||!Object.values(RTID).includes(+k)))return null;
+(async()=>{try{const r=await fetch('api/arrivals?ping=1',{cache:'no-store'});if(!r.ok)return;const j=await r.json();RTON=!!(j&&j.rt&&j.key);if(j&&j.rt)rtPwa();if(RTON&&cur)render()}catch(e){}})();
+// 우리 서버에서 열었을 때: 홈 화면에 추가하면 앱처럼 전체 화면·지하철 아이콘으로 열리게
+function rtPwa(){try{const add=(t,a)=>{const e=document.createElement(t);for(const k in a)e.setAttribute(k,a[k]);document.head.appendChild(e)};
+ add('link',{rel:'manifest',href:'manifest.webmanifest'});add('link',{rel:'apple-touch-icon',href:'apple-touch-icon.png'});add('link',{rel:'icon',href:'icon-192.png'});
+ add('meta',{name:'theme-color',content:'#0052A4'});add('meta',{name:'mobile-web-app-capable',content:'yes'});add('meta',{name:'apple-mobile-web-app-capable',content:'yes'});add('meta',{name:'apple-mobile-web-app-title',content:'지하철 실시간'});
+ if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})}catch(e){}}
+function rtGet(n,ttl){if(!RTON||!ST[n]||SREG(n)!='수도권'||ST[n].every(k=>L[k].boat||!Object.values(RTID).includes(+k)))return null;
  const c=RTC[n]=RTC[n]||{f:0,busy:false,d:null};
- if(!c.busy&&Date.now()-c.f>20000&&document.visibilityState!='hidden'){c.busy=true;
+ if(!c.busy&&Date.now()-c.f>(ttl||20000)&&document.visibilityState!='hidden'){c.busy=true;
   fetch('api/arrivals?st='+encodeURIComponent(n),{cache:'no-store'}).then(r=>r.json()).then(j=>{j.rcv=Date.now();c.d=j}).catch(()=>{c.d={ok:false,reason:'net',rcv:Date.now()}}).finally(()=>{c.busy=false;c.f=Date.now();if(cur==n)render()})}
  return c.d&&Date.now()-c.d.rcv<120000?c.d:null}
 // 한 열차가 이 역까지 몇 초 남았는지 (정렬·표시용)
 function rtSec(x,el){const b=+x.barvlDt||0,cd=x.arvlCd;if(cd=='0'||cd=='1')return 0;if(b>0&&b<=1800)return Math.max(0,b-el);
  const m=/(\d+)분\s*(\d+)?초?\s*후/.exec(x.arvlMsg2||'');if(m)return Math.max(0,+m[1]*60+(+m[2]||0)-el);
  if(cd=='3'||cd=='4'||cd=='5')return 75;const k=/\[(\d+)\]번째/.exec(x.arvlMsg2||'');return k?+k[1]*120:b>0?Math.max(0,b-el):9e3}
-function rtMerge(n,Gs){const d=rtGet(n);if(!d||!d.ok||d.none)return Gs;const own=new Set(ST[n].map(Number)),G={},el=(Date.now()-d.rcv)/1000;
+function rtMerge(n,Gs,ttl){const d=rtGet(n,ttl);if(!d||!d.ok||d.none)return Gs;const own=new Set(ST[n].map(Number)),G={},el=(Date.now()-d.rcv)/1000;
  (d.rows||[]).forEach(x=>{const k=RTID[x.subwayId];if(!k||!own.has(k)||(flt&&flt!=k)||x.arvlCd=='2')return;
   const [a,b]=String(x.trainLineNm||'').split(/\s+-\s+/),dir=b?rtPN(b.replace(/방면$/,'')):x.updnLine||'',key=k+'|'+dir;
   const g=G[key]=G[key]||{k,to:dir,rt:1,t:[]};const e=(+x._age||0)+el;
@@ -39,8 +44,8 @@ function rtCard(g){const l=L[g.k];let h=`<div class="tr"><div class="th" style="
   const eta=cd=='0'?'당역 진입':cd=='1'?'당역 도착':((b>0&&b<=1800)||/분.*후/.test(x.arvlMsg2||''))?(sec<=30?'곧 도착':`${Math.floor(sec/60)}분 ${Math.round(sec%60)}초`):cd=='3'?'전역 출발':cd=='4'?'전역 진입':cd=='5'?'전역 도착':rte(String(x.arvlMsg2||'').replace(/\s*\(.*\)$/,'').replace(/\[(\d+)\]/,'$1'));
   const ex=/급행|특급|ITX/.test(x.btrainSttus||''),info=[loc&&loc!=cur?'지금 '+rte(loc):'',x.btrainNo?rte(x.btrainNo)+'열차':''].filter(Boolean).join(' · ');
   h+=`<div class="arr"><div class="a1"><b>${rte(dest)}</b>${ex?`<span class="tg xp">${rte(x.btrainSttus)}</span>`:''}${x.lstcarAt=='1'?'<span class="tg lt">막차</span>':''}<span class="eta${soon||cd=='0'||cd=='1'?' soon':''}">${eta}</span></div>${info?`<div class="a2">${info}</div>`:''}</div>`});
- return h+`</div><div class="veh">${l.t}</div></div>`}
-function rtEnd(g){const l=L[g.k];return `<div class="tr"><div class="th" style="background:${l.bg||l.c};color:${l.f||'#fff'}"><span>${l.n} <span class="rtp">● 실시간</span></span><span>${rte(g.to)} 방면</span></div><div class="arrs"><div class="arr"><div class="a1"><b>🌙 다가오는 열차 없음</b><span class="eta">${g.first<Infinity?'첫차 '+hm(g.first):''}</span></div><div class="a2">실시간 정보에 이 방향 열차가 없어요. 오늘 운행이 끝났을 가능성이 커요.</div></div></div><div class="veh">${l.t}</div></div>`}
+ return h+`</div></div>`}
+function rtEnd(g){const l=L[g.k];return `<div class="tr"><div class="th" style="background:${l.bg||l.c};color:${l.f||'#fff'}"><span>${l.n} <span class="rtp">● 실시간</span></span><span>${rte(g.to)} 방면</span></div><div class="arrs"><div class="arr"><div class="a1"><b>🌙 다가오는 열차 없음</b><span class="eta">${g.first<Infinity?'첫차 '+hm(g.first):''}</span></div><div class="a2">실시간 정보에 이 방향 열차가 없어요. 오늘 운행이 끝났을 가능성이 커요.</div></div></div></div>`}
 function rtNote(n,Gs){const d=RTON&&RTC[n]&&RTC[n].d,any=Gs.some(g=>g.rt||g.end);
  if(any){const els=Gs.filter(g=>g.rt).flatMap(g=>g.t.map(t=>t.el)),a=Math.round(els.length?Math.min(...els):(Date.now()-d.rcv)/1000);return `<p class="note">※ <span class="rtp rtq">● 실시간</span> 표시가 붙은 칸은 서울시 실시간 도착정보예요 (약 ${a}초 전 정보). 표시가 없는 칸은 배차 간격과 첫차·막차로 계산한 값이에요.</p>`}
  const why=d&&!d.ok?({limit:'오늘 실시간 조회 한도를 다 써서',key:'실시간 인증키가 맞지 않아서',net:'실시간 서버에 연결되지 않아서',api:'서울시 실시간 정보를 받지 못해서'})[d.reason]:'';

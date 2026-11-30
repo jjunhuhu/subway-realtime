@@ -3,6 +3,7 @@
 //
 //  GET  /                    → index.html (지하철 페이지)
 //  GET  /rt.js                → 실시간 기능 코드 (페이지가 불러 씀)
+//  GET  /manifest.webmanifest, /icon-*.png, /sw.js → 홈 화면에 추가했을 때 앱처럼 열리게
 //  GET  /api/arrivals?st=강남  → 서울시 실시간 도착정보를 받아 그대로 넘겨줌 (역마다 잠깐 저장해 두고 돌려씀)
 //  GET  /api/arrivals?ping=1  → 서버가 켜져 있는지, 인증키가 들어 있는지
 //  GET  /api/positions?line=7호선 → 그 노선 열차들이 지금 어느 역에 있는지 (노선마다 잠깐 저장해 두고 돌려씀)
@@ -12,6 +13,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const pwa = require('./pwa'); // 홈 화면에 추가했을 때 앱처럼 열리게 (앱 정보·아이콘)
 
 const ROOT = __dirname;
 loadEnv(path.join(ROOT, '.env'));
@@ -236,6 +238,8 @@ http.createServer(async (req, res) => {
         return send(res, 200, { ranks: Object.values(ranks) });
       }
     }
+
+    if (req.method === 'GET' && pwa(p, res)) return;
 
     send(res, 404, { error: 'not found' });
   } catch (e) {
