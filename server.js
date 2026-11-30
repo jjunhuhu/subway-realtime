@@ -5,7 +5,7 @@
 //  GET  /rt.js                → 실시간 기능 코드 (페이지가 불러 씀)
 //  GET  /manifest.webmanifest, /icon-*.png, /sw.js → 홈 화면에 추가했을 때 앱처럼 열리게
 //  GET  /api/arrivals?st=강남  → 서울시 실시간 도착정보를 받아 그대로 넘겨줌 (역마다 잠깐 저장해 두고 돌려씀)
-//  GET  /api/arrivals?ping=1  → 서버가 켜져 있는지, 인증키가 들어 있는지 (렌더에선 서버가 10분마다 스스로 불러서 안 잠들게 함)
+//  GET  /api/arrivals?ping=1  → 서버가 켜져 있는지, 인증키가 들어 있는지, 오늘 키별로 몇 번 물어봤는지 (렌더에선 서버가 10분마다 스스로 불러서 안 잠들게 함)
 //  GET  /api/positions?line=7호선 → 그 노선 열차들이 지금 어느 역에 있는지 (노선마다 잠깐 저장해 두고 돌려씀)
 'use strict';
 const http = require('http');
@@ -22,7 +22,9 @@ const KEY = (process.env.SEOUL_API_KEY || '').trim();
 const POS_KEY = (process.env.SEOUL_POS_KEY || '').trim() || KEY;
 const API_BASE = (process.env.SEOUL_API_BASE || 'http://swopenapi.seoul.go.kr').replace(/\/$/, '');
 const TTL = Math.max(10, +process.env.CACHE_SECONDS || 30) * 1000; // 같은 역은 이 시간 동안 다시 묻지 않음
-const LIMIT = +process.env.DAILY_LIMIT || 950;                       // 하루 1,000건 한도보다 조금 아래에서 멈춤
+// 서버가 스스로 멈추는 하루 호출 수 (기본은 없음). 서울시가 "오늘 한도 끝"(ERROR-337)이라고 알려 주면 그 키는 그날 쉬어요.
+// 활용사례(갤러리)에 등록해서 한도가 풀린 키는 ERROR-337이 안 오니까 따로 바꿀 것 없이 계속 써요.
+const LIMIT = +process.env.DAILY_LIMIT || Infinity;
 const PAGE = path.join(ROOT, 'index.html');
 const USAGE_FILE = path.join(ROOT, 'usage.json');
 
@@ -74,18 +76,13 @@ const LINES = new Set(['1호선', '2호선', '3호선', '4호선', '5호선', '6
 
 // ---------- 하루 호출 수 (한국 시간 자정에 초기화) ----------
 const kstDay = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
-// 키마다 따로 셈: 'arr'(도착정보 키), 'pos'(위치 키를 따로 넣었을 때)
-const bucket = kind => (kind === 'pos' && POS_KEY !== KEY ? 'pos' : 'arr');
+// 키마다 따로 셈: 'arr'(도착정보 키), 'pos'(위치 키). off: 오늘 한도가 끝난 키
+const bname = k => (k === KEY ? 'arr' : 'pos');
 let usage = readJSON(USAGE_FILE, null);
-if (!usage || typeof usage.n !== 'object') usage = { day: kstDay(), n: {} };
-function useOne(b) {
-  const d = kstDay();
-  if (usage.day !== d) usage = { day: d, n: {} };
-  if ((usage.n[b] || 0) >= LIMIT) return false;
-  usage.n[b] = (usage.n[b] || 0) + 1;
-  writeLater(USAGE_FILE, () => usage);
-  return true;
-}
+if (!usage || typeof usage.n !== 'object') usage = { day: kstDay(), n: {}, off: {} };
+function today() { const d = kstDay(); if (usage.day !== d) usage = { day: d, n: {}, off: {} }; if (!usage.off) usage.off = {}; }
+function canUse(b) { today(); return !usage.off[b] && (usage.n[b] || 0) < LIMIT; }
+function useOne(b) { usage.n[b] = (usage.n[b] || 0) + 1; writeLater(USAGE_FILE, () => usage); }
 
 // ---------- 실시간 정보 받아 오기 ----------
 const cache = new Map();   // '종류|이름' → { at, rows }
@@ -93,11 +90,26 @@ const pending = new Map(); // '종류|이름' → 진행 중인 요청
 
 const recptnMs = s => { const t = Date.parse(String(s || '').trim().replace(' ', 'T').replace(/\.\d+$/, '') + '+09:00'); return isNaN(t) ? null : t; };
 
+// 먼저 그 종류에 정해 둔 키로 묻고, 그 키가 오늘 한도에 걸렸으면 다른 키로 이어서 물어봄
+// (두 키 모두 '실시간 지하철' 인증키라 도착정보·열차 위치 어느 쪽에도 쓸 수 있어요)
 async function fetchApi(kind, name) {
-  const b = bucket(kind);
-  if (!useOne(b)) return { err: 'limit' };
+  const order = [...new Set((kind === 'pos' ? [POS_KEY, KEY] : [KEY, POS_KEY]).filter(Boolean))];
+  const keys = order.filter(k => canUse(bname(k)));
+  if (!keys.length) return { err: 'limit' };
+  let last = { err: 'limit' };
+  for (let i = 0; i < keys.length; i++) {
+    const r = await fetchWith(kind, name, keys[i]);
+    if (r.err === 'limit') { usage.off[bname(keys[i])] = 1; writeLater(USAGE_FILE, () => usage); last = r; continue; }
+    if (r.err === 'key' && keys[i] !== order[0]) return { err: 'limit' }; // 대신 물어본 키로는 못 받으면 원래 이유(한도)로 알려 줌
+    return r;
+  }
+  return last;
+}
+
+async function fetchWith(kind, name, key) {
+  useOne(bname(key));
   const S = SVC[kind];
-  const url = `${API_BASE}/api/subway/${encodeURIComponent(kind === 'pos' ? POS_KEY : KEY)}/json/${S.path}/0/${S.n}/${encodeURIComponent(name)}`;
+  const url = `${API_BASE}/api/subway/${encodeURIComponent(key)}/json/${S.path}/0/${S.n}/${encodeURIComponent(name)}`;
   const ctl = new AbortController();
   const tm = setTimeout(() => ctl.abort(), 8000);
   try {
@@ -116,7 +128,7 @@ async function fetchApi(kind, name) {
     }
     if (code === 'INFO-200') return { at: Date.now(), rows: [] };                // 해당 데이터 없음
     if (code === 'INFO-100' || /인증키/.test(em.message || '')) return { err: 'key' }; // 인증키 문제
-    if (code === 'ERROR-337') { usage.n[b] = LIMIT; return { err: 'limit' }; }       // 하루 한도 초과
+    if (code === 'ERROR-337') return { err: 'limit' };                             // 하루 한도 초과
     return { err: 'api', msg: String(em.message || code || r.status).slice(0, 120) };
   } catch (e) {
     return { err: 'net' };
@@ -185,7 +197,7 @@ http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && p === '/api/arrivals') {
-      if (u.searchParams.has('ping')) return send(res, 200, { rt: true, key: !!KEY });
+      if (u.searchParams.has('ping')) { today(); return send(res, 200, { rt: true, key: !!KEY, today: { day: usage.day, n: usage.n, off: Object.keys(usage.off) } }); }
       const st = (u.searchParams.get('st') || '').trim().slice(0, 30);
       if (!st) return send(res, 400, { ok: false, reason: 'st' });
       if (!KEY) return send(res, 200, { ok: false, reason: 'nokey' });
@@ -226,12 +238,15 @@ if (SELF && process.env.KEEP_AWAKE !== '0') {
 // 저장소의 index.html이 page-patch.json에 적힌 예전 판(base)이면, 바뀐 부분만 덧입혀서 새 판으로 보내요.
 // 결과가 적힌 새 판(result)과 똑같을 때만 쓰고, 조금이라도 다르면 원래 파일을 그대로 보내요.
 // 새 index.html을 통째로 올리면 base와 달라지니 그 파일을 그대로 보내요 (page-patch.json은 지워도 돼요).
+// 바뀐 부분이 크면 page-patch.json에 parts: ["page-patch-1.json", ...]로 조각 파일 이름을 적고, 조각마다 {"ops": [...]}를 넣어요.
 const blobSha = b => require('crypto').createHash('sha1').update(`blob ${b.length}\0`).update(b).digest('hex');
 let patched = null; // { from, buf }
 function patchPage(buf) {
   try {
     if (patched && patched.from.equals(buf)) return patched.buf;
-    const P = readJSON(path.join(ROOT, 'page-patch.json'), null);
+    let P = readJSON(path.join(ROOT, 'page-patch.json'), null);
+    // 바뀐 부분이 크면 여러 파일로 나눠 둠 (parts). 순서대로 이어 붙여 씀. 하나라도 없으면 결과가 달라져서 원래 파일을 보냄
+    if (P && Array.isArray(P.parts)) P = { ...P, ops: P.parts.flatMap(f => (readJSON(path.join(ROOT, path.basename(String(f))), {}) || {}).ops || []) };
     if (!P || !Array.isArray(P.ops) || blobSha(buf) !== P.base) return buf;
     const out = []; let at = 0;
     for (const [s, e, r] of P.ops) {

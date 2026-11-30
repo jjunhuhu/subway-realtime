@@ -88,11 +88,12 @@ function rtpPlace(k,x){const s=rtPN(x.statnNm),g=ADJ[k];if(!P[s]||!g||!g[s])retu
  return {x:q[0],y:q[1],dx:q[2],dy:q[3],s}}
 function rtpDrawAll(S,x0,y0,x1,y1){const seen=new Set();
  if(S)for(const k of S){const l=L[k];rtpRows(k).forEach(x=>{const p=rtpPlace(k,x);if(!p)return;const key=k+'|'+x.trainNo+'|'+x.updnLine;if(seen.has(key))return;seen.add(key);
-  const L2=Math.hypot(p.dx,p.dy)||1,X=p.x-p.dy/L2*2.6,Y=p.y+p.dx/L2*2.6;let el=rtpEl.get(key);
+  const L2=Math.hypot(p.dx,p.dy)||1,o=(window.TSV||.5)*5.4,X=p.x-p.dy/L2*o,Y=p.y+p.dx/L2*o;let el=rtpEl.get(key);
   if(X<x0||X>x1||Y<y0||Y>y1){if(el)el.style.display='none';return}
-  if(!el){el=mk('g',{class:'trn rtt'},trg);el.style.transition='none';const g=mk('g',{class:'tn'},el);mk('circle',{class:'rtr',r:7.6},g);mk('circle',{r:9,fill:'transparent'},g);const rt=el._r=mk('g',{},g);
-   mk('rect',{class:'td',x:-6.5,y:-3.6,width:13,height:7.2,rx:3.6,fill:l.c,stroke:'#16191d','stroke-width':1.3},rt);mk('circle',{cx:3.8,cy:0,r:1.5,fill:'#fff'},rt);
-   if(x.directAt=='1'||x.directAt=='7'){el.classList.add('ex');mk('text',{class:'exl',y:2.2},g).textContent='급'}rtpEl.set(key,el);requestAnimationFrame(()=>requestAnimationFrame(()=>{el.style.transition=''}))}
+  if(!el){el=mk('g',{class:'trn rtt'},trg);el.style.transition='none';const g=mk('g',{class:'tn'},el);mk('circle',{r:window.TRH||9,fill:'transparent'},g);const rt=el._r=mk('g',{},g);
+   // 3칸 열차 + 가운데칸 지붕의 빨간 불 = 실시간 위치
+   if(window.TRN){TRN(rt,l.c);mk('circle',{class:'tlv',cx:0,cy:0,r:1.9},rt)}else{mk('rect',{class:'td',x:-6.5,y:-3.6,width:13,height:7.2,rx:3.6,fill:l.c},rt);mk('circle',{cx:3.8,cy:0,r:1.5,fill:'#fff'},rt)}
+   if(x.directAt=='1'||x.directAt=='7'){el.classList.add('ex');window.EXB?EXB(g):mk('text',{class:'exl',y:2.2},g).textContent='급'}rtpEl.set(key,el);requestAnimationFrame(()=>requestAnimationFrame(()=>{el.style.transition=''}))}
   el._x=x;el._k=k;el._s=p.s;el.style.display='';const tf=`translate(${X.toFixed(1)}px,${Y.toFixed(1)}px)`,rf=`rotate(${(Math.atan2(p.dy,p.dx)*57.2958).toFixed(0)})`;if(el._tf!==tf){el._tf=tf;el.style.transform=tf}if(el._rf!==rf){el._rf=rf;el._r.setAttribute('transform',rf)}})}
  for(const [key,el] of rtpEl)if(!seen.has(key)){el.remove();rtpEl.delete(key)}}
 // (예전 페이지와 맞추기)
@@ -103,11 +104,12 @@ function rtpClear(){if(rtpEl.size)rtpDrawAll(null)}
 function rtpLeg(){const e=$('rtleg');if(!e)return;const on=rtpBase();let t='';
  if(on){const ks=RTPV.filter(rtpOk),bad=RTPV.map(k=>RTPD[k]&&RTPD[k].d).find(d=>d&&!d.ok);
   if(ks.length){const rs=ks.flatMap(rtpRows),n=new Set(rs.map(x=>x.subwayId+x.trainNo)).size,a=Math.round(Math.min(...ks.map(k=>(Date.now()-RTPD[k].d.rcv)/1000))+(rs.length?Math.min(...rs.map(x=>+x._age||0)):0));
-   t=flt?(n?`● ${L[flt].n} 실시간 위치 · 열차 ${n}대 · ${a}초 전`:`● ${L[flt].n} 실시간: 지금 다니는 열차가 없어요`)
-    :`● 실시간 위치: ${ks.map(k=>L[k].n).join('·')} · ${a}초 전`+(n?'':' · 다니는 열차 없음')}
-  else if(bad&&bad.reason=='limit')t='열차 위치: 계산값 (오늘 실시간 조회 한도를 다 썼어요)';
-  else if(RTPV.some(rtpGot))t='열차 위치: 계산값 (지금 실시간 정보가 안 와요)'}
- e.hidden=!t;if(t&&e.textContent!=t)e.textContent=t;
+   t=flt?(n?`<i class="lv"></i>${L[flt].n} 열차 ${n}대<small>${a}초 전</small>`:`<i class="lv"></i>${L[flt].n}<small>지금 다니는 열차가 없어요</small>`)
+    :`<i class="lv"></i>${ks.map(k=>L[k].n).join(', ')} 실시간<small>${a}초 전</small>`+(n?'':'<small>다니는 열차 없음</small>')}
+  else if(bad&&bad.reason=='limit')t='<i class="lv off"></i>계산한 위치<small>오늘 실시간 조회를 다 썼어요</small>';
+  else if(RTPV.some(rtpGot))t='<i class="lv off"></i>계산한 위치<small>실시간 정보가 안 와요</small>'}
+ // 꼬리표: 빨간 점(깜빡임) + 노선 + 흐린 시간
+ e.hidden=!t;if(t&&e._h!==t){e._h=t;e.innerHTML=t}
  // 혼잡도 안내(왼쪽 위)가 떠 있으면 겹치지 않게 그 아래로
  if(t){const cr=$('crleg'),y=cr&&!cr.hidden?cr.offsetTop+cr.offsetHeight+6:10;if(e._y!==y){e._y=y;e.style.top=y+'px'}}}
 function rtTap(el){const x=el._x||{},k=el._k,st={0:'진입',1:'도착',2:'출발',3:'전역 출발'}[x.trainSttus]||'';toast(`${L[k]?L[k].n:''} ${rtPN(x.statnTnm)}행 · ${x.trainNo}열차 · 지금 ${rtPN(x.statnNm)} ${st}`,3500);if(el._s)open(el._s)}
