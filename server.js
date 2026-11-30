@@ -2,6 +2,7 @@
 // Node.js 18 이상이면 따로 설치할 패키지 없이 `node server.js`로 바로 돌아가요.
 //
 //  GET  /                    → index.html (지하철 페이지)
+//  GET  /rt.js                → 실시간 기능 코드 (페이지가 불러 씀)
 //  GET  /api/arrivals?st=강남  → 서울시 실시간 도착정보를 받아 그대로 넘겨줌 (역마다 잠깐 저장해 두고 돌려씀)
 //  GET  /api/arrivals?ping=1  → 서버가 켜져 있는지, 인증키가 들어 있는지
 //  GET  /api/positions?line=7호선 → 그 노선 열차들이 지금 어느 역에 있는지 (노선마다 잠깐 저장해 두고 돌려씀)
@@ -198,6 +199,11 @@ http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && (p === '/' || p === '/index.html')) {
       return fs.readFile(PAGE, (e, buf) => e ? send(res, 500, 'index.html을 찾을 수 없어요', 'text/plain; charset=utf-8') : send(res, 200, buf, 'text/html; charset=utf-8'));
+    }
+
+    // 실시간 기능 파일 (이것만 바꾸면 실시간 관련 수정이 반영돼요)
+    if (req.method === 'GET' && p === '/rt.js') {
+      return fs.readFile(path.join(ROOT, 'rt.js'), (e, buf) => e ? send(res, 404, '', 'text/javascript; charset=utf-8') : send(res, 200, buf, 'text/javascript; charset=utf-8'));
     }
 
     if (req.method === 'GET' && p === '/api/arrivals') {
