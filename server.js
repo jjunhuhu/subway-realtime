@@ -1,4 +1,4 @@
-// 서울 지하철 실시간 도착정보 중계 서버 + 게임 전체 랭킹 저장
+// 서울 지하철 실시간 도착정보 중계 서버
 // Node.js 18 이상이면 따로 설치할 패키지 없이 `node server.js`로 바로 돌아가요.
 //
 //  GET  /                    → index.html (지하철 페이지. page-patch.json이 있으면 바뀐 부분을 덧입혀서)
@@ -7,8 +7,6 @@
 //  GET  /api/arrivals?st=강남  → 서울시 실시간 도착정보를 받아 그대로 넘겨줌 (역마다 잠깐 저장해 두고 돌려씀)
 //  GET  /api/arrivals?ping=1  → 서버가 켜져 있는지, 인증키가 들어 있는지 (렌더에선 서버가 10분마다 스스로 불러서 안 잠들게 함)
 //  GET  /api/positions?line=7호선 → 그 노선 열차들이 지금 어느 역에 있는지 (노선마다 잠깐 저장해 두고 돌려씀)
-//  GET  /api/ranks            → 게임 전체 랭킹
-//  POST /api/ranks            → 게임 기록 올리기
 'use strict';
 const http = require('http');
 const fs = require('fs');
@@ -26,7 +24,6 @@ const API_BASE = (process.env.SEOUL_API_BASE || 'http://swopenapi.seoul.go.kr').
 const TTL = Math.max(10, +process.env.CACHE_SECONDS || 30) * 1000; // 같은 역은 이 시간 동안 다시 묻지 않음
 const LIMIT = +process.env.DAILY_LIMIT || 950;                       // 하루 1,000건 한도보다 조금 아래에서 멈춤
 const PAGE = path.join(ROOT, 'index.html');
-const RANKS_FILE = path.join(ROOT, 'ranks.json');
 const USAGE_FILE = path.join(ROOT, 'usage.json');
 
 // 페이지 역 이름 → 서울시 API에 물어볼 역 이름 (실시간도착_역정보 엑셀 기준. 노선마다 이름이 다르면 여러 개)
@@ -167,27 +164,6 @@ function outRows(rows) {
   return rows.map(({ _t, ...o }) => ({ ...o, _age: _t ? Math.max(0, Math.min(600, Math.round((now - _t) / 1000))) : 0 }));
 }
 
-// ---------- 게임 랭킹 ----------
-let ranks = readJSON(RANKS_FILE, {});
-const better = (a, b, ty) => !b || (ty ? a.t < b.t : (a.s > b.s || (a.s == b.s && (a.t ?? 1e9) < (b.t ?? 1e9))));
-const num = v => (typeof v === 'number' && isFinite(v) ? v : null);
-
-function postRank(b) {
-  if (!b || typeof b.id !== 'string' || !/^[a-z0-9]{2,24}$/i.test(b.id)) return 'bad id';
-  if (!ranks[b.id] && Object.keys(ranks).length >= 5000) return 'full';
-  const d = ranks[b.id] = ranks[b.id] || { id: b.id };
-  d.n = String(b.n || '승객').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 12) || '승객';
-  if (b.cat != null) {
-    if (typeof b.cat !== 'string' || !/^[a-z][a-z0-9]{0,7}$/.test(b.cat) || !b.e) return 'bad cat';
-    const e = { s: num(b.e.s), t: num(b.e.t), cpm: num(b.e.cpm), acc: num(b.e.acc) };
-    const ty = b.cat[0] === 't';
-    if (ty ? e.t == null : e.s == null) return 'bad record';
-    if (better(e, d[b.cat], ty)) d[b.cat] = e;
-  }
-  writeLater(RANKS_FILE, () => ranks);
-  return null;
-}
-
 // ---------- 서버 ----------
 const send = (res, code, body, type = 'application/json; charset=utf-8') => {
   res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
@@ -225,18 +201,6 @@ http.createServer(async (req, res) => {
       const r = await getOne('pos', line);
       if (r.err) return send(res, 200, { ok: false, reason: r.err, msg: r.msg });
       return send(res, 200, { ok: true, line, at: r.at, stale: !!r.stale, rows: outRows(r.rows) });
-    }
-
-    if (p === '/api/ranks') {
-      if (req.method === 'GET') return send(res, 200, { ranks: Object.values(ranks) });
-      if (req.method === 'POST') {
-        let body = '';
-        for await (const ch of req) { body += ch; if (body.length > 4096) return send(res, 413, { error: 'too big' }); }
-        let b; try { b = JSON.parse(body); } catch (e) { return send(res, 400, { error: 'bad json' }); }
-        const err = postRank(b);
-        if (err) return send(res, 400, { error: err });
-        return send(res, 200, { ranks: Object.values(ranks) });
-      }
     }
 
     if (req.method === 'GET' && pwa(p, res)) return;
