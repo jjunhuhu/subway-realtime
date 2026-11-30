@@ -1,6 +1,6 @@
 // 지하철 페이지 실시간 기능. server.js가 index.html과 함께 내려줘요.
 // 실시간 관련 수정은 이 파일만 바꾸면 돼요 (index.html은 그대로).
-(()=>{const s=document.createElement('style');s.textContent=".rtp{display:inline-block;font-size:10.5px;font-weight:800;padding:1px 6px;border-radius:8px;background:rgba(255,255,255,.94);color:#e53935;margin-left:4px;vertical-align:1px;animation:rtpl 2s ease-in-out infinite}.rtq{background:#e53935;color:#fff;margin:0 2px}@keyframes rtpl{50%{opacity:.55}}@media (prefers-reduced-motion:reduce){.rtp{animation:none}}\n#rtleg{position:absolute;right:10px;top:10px;z-index:3;background:var(--card);color:#e53935;border:1px solid var(--bd);border-radius:12px;padding:5px 10px;font-size:12px;font-weight:800;box-shadow:0 4px 14px rgba(0,0,0,.15);max-width:calc(100% - 20px)}\n.rtt{transition:transform 1.8s ease}.rtt .rtr{fill:none;stroke:#e53935;stroke-width:1.8}@media (prefers-reduced-motion:reduce){.rtt{transition:none}.rtt .rtr{animation:none}}";document.head.appendChild(s)})();
+(()=>{const s=document.createElement('style');s.textContent=".rtp{display:inline-block;font-size:10.5px;font-weight:800;padding:1px 6px;border-radius:8px;background:rgba(255,255,255,.94);color:#e53935;margin-left:4px;vertical-align:1px;animation:rtpl 2s ease-in-out infinite}.rtq{background:#e53935;color:#fff;margin:0 2px}@keyframes rtpl{50%{opacity:.55}}@media (prefers-reduced-motion:reduce){.rtp{animation:none}}\n#rtleg{position:absolute;right:10px;top:10px;z-index:3;background:var(--card);color:#e53935;border:1px solid var(--bd);border-radius:12px;padding:5px 10px;font-size:12px;font-weight:800;box-shadow:0 4px 14px rgba(0,0,0,.15);max-width:calc(100% - 20px)}\n.rtt{transition:transform 1.8s ease}.rtt .rtr{fill:none;stroke:#e53935;stroke-width:1.4}@media (prefers-reduced-motion:reduce){.rtt{transition:none}.rtt .rtr{animation:none}}";document.head.appendChild(s)})();
 // ===== 실시간 도착정보: 직접 운영하는 서버(server.js)에서 열었을 때만 켜져요 =====
 // 서울시 실시간 도착정보가 오는 노선은 진짜 정보로, 안 오는 노선은 지금처럼 계산값으로 보여줘요.
 const RTID={1001:1,1002:2,1003:3,1004:4,1005:5,1006:6,1007:7,1008:8,1009:9,1061:11,1063:11,1065:13,1067:22,1075:10,1077:12,1081:23,1092:20,1093:14,1094:19,1032:24};
@@ -81,14 +81,16 @@ function rtpPlace(k,x){const s=rtPN(x.statnNm),g=ADJ[k];if(!P[s]||!g||!g[s])retu
  if(i>=0){const N=a.length,dr=/내선|^0$/.test(up)?1:-1;nx=a[(i+dr+N)%N];pv=a[(i-dr+N)%N]}
  else{const d=rtPN(x.statnTnm),p=d&&d!=s&&g[d]?bfs(k,s,d):null;if(p&&p.length>1){nx=p[1];pv=nb.find(v=>v!=nx&&!p.includes(v))||null}}
  const lp=(u,v,f)=>[P[u][0]+(P[v][0]-P[u][0])*f,P[u][1]+(P[v][1]-P[u][1])*f,P[v][0]-P[u][0],P[v][1]-P[u][1]],st=String(x.trainSttus);let q;
- if(st=='0'&&pv)q=lp(pv,s,.8);else if(st=='2'&&nx)q=lp(s,nx,.2);else if(st=='3'&&pv)q=lp(pv,s,.4);
+ // 역에 '도착'한 열차는 역 한가운데가 아니라 들어온 쪽으로 조금 앞에 (환승역에서 여러 노선·방향 열차가 한 점에 겹치지 않게)
+ const near=(u,d)=>{const sl=Math.hypot(P[s][0]-P[u][0],P[s][1]-P[u][1])||1;return lp(u,s,1-Math.min(d,sl*.35)/sl)};
+ if(st=='0'&&pv)q=lp(pv,s,.75);else if(st=='1'&&pv)q=near(pv,6);else if(st=='2'&&nx)q=lp(s,nx,.2);else if(st=='3'&&pv)q=lp(pv,s,.4);
  else{const h=nx?lp(s,nx,0):pv?lp(pv,s,1):[0,0,1,0];q=[P[s][0],P[s][1],h[2],h[3]]}
  return {x:q[0],y:q[1],dx:q[2],dy:q[3],s}}
 function rtpDrawAll(S,x0,y0,x1,y1){const seen=new Set();
  if(S)for(const k of S){const l=L[k];rtpRows(k).forEach(x=>{const p=rtpPlace(k,x);if(!p)return;const key=k+'|'+x.trainNo+'|'+x.updnLine;if(seen.has(key))return;seen.add(key);
   const L2=Math.hypot(p.dx,p.dy)||1,X=p.x-p.dy/L2*2.6,Y=p.y+p.dx/L2*2.6;let el=rtpEl.get(key);
   if(X<x0||X>x1||Y<y0||Y>y1){if(el)el.style.display='none';return}
-  if(!el){el=mk('g',{class:'trn rtt'},trg);el.style.transition='none';const g=mk('g',{class:'tn'},el);mk('circle',{class:'rtr',r:9.5},g);mk('circle',{r:9,fill:'transparent'},g);const rt=el._r=mk('g',{},g);
+  if(!el){el=mk('g',{class:'trn rtt'},trg);el.style.transition='none';const g=mk('g',{class:'tn'},el);mk('circle',{class:'rtr',r:7.6},g);mk('circle',{r:9,fill:'transparent'},g);const rt=el._r=mk('g',{},g);
    mk('rect',{class:'td',x:-6.5,y:-3.6,width:13,height:7.2,rx:3.6,fill:l.c,stroke:'#16191d','stroke-width':1.3},rt);mk('circle',{cx:3.8,cy:0,r:1.5,fill:'#fff'},rt);
    if(x.directAt=='1'||x.directAt=='7'){el.classList.add('ex');mk('text',{class:'exl',y:2.2},g).textContent='급'}rtpEl.set(key,el);requestAnimationFrame(()=>requestAnimationFrame(()=>{el.style.transition=''}))}
   el._x=x;el._k=k;el._s=p.s;el.style.display='';const tf=`translate(${X.toFixed(1)}px,${Y.toFixed(1)}px)`,rf=`rotate(${(Math.atan2(p.dy,p.dx)*57.2958).toFixed(0)})`;if(el._tf!==tf){el._tf=tf;el.style.transform=tf}if(el._rf!==rf){el._rf=rf;el._r.setAttribute('transform',rf)}})}
