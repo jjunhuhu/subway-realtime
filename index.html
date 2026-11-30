@@ -322,6 +322,8 @@ svg.crowd .trn .td{stroke-width:2.8}svg.crowd .trn[data-cl="0"] .td{stroke:#2e9e
 .trk{min-width:20px;font-weight:800;color:var(--sub);font-variant-numeric:tabular-nums}.arr .a1 .trk+.badge{margin-left:0}
 .rwarn{margin:10px 12px 0;padding:10px 12px;border-radius:12px;font-size:13.5px;line-height:1.5;border:1.5px solid #e53935;background:color-mix(in srgb,#e53935 10%,var(--card))}.rwarn.t{border-color:#f2a900;background:color-mix(in srgb,#f2a900 12%,var(--card))}
 .rfare{margin:10px 12px 0;padding:10px 12px;border-radius:12px;background:var(--bg);font-size:13px;line-height:1.6}.rfare b{font-size:17px}.rfare small{color:var(--sub);display:block;font-size:11.5px}
+#rtleg{position:absolute;right:10px;top:10px;z-index:3;background:var(--card);color:#e53935;border:1px solid var(--bd);border-radius:12px;padding:5px 10px;font-size:12px;font-weight:800;box-shadow:0 4px 14px rgba(0,0,0,.15);max-width:calc(100% - 20px)}
+.rtt{transition:transform 1.8s ease}.rtt .rtr{fill:none;stroke:#e53935;stroke-width:1.8;animation:rtpl 2s ease-in-out infinite}@media (prefers-reduced-motion:reduce){.rtt{transition:none}.rtt .rtr{animation:none}}
 .rtp{display:inline-block;font-size:10.5px;font-weight:800;padding:1px 6px;border-radius:8px;background:rgba(255,255,255,.94);color:#e53935;margin-left:4px;vertical-align:1px;animation:rtpl 2s ease-in-out infinite}.rtq{background:#e53935;color:#fff;margin:0 2px}@keyframes rtpl{50%{opacity:.55}}@media (prefers-reduced-motion:reduce){.rtp{animation:none}}
 </style>
 </head>
@@ -337,7 +339,7 @@ svg.crowd .trn .td{stroke-width:2.8}svg.crowd .trn[data-cl="0"] .td{stroke:#2e9e
   <div class="zoom"><button id="zi" aria-label="확대">+</button><button id="zo" aria-label="축소">−</button><button id="zr" aria-label="초기화">⟲</button><button id="tt" aria-label="움직이는 열차 표시" aria-pressed="true">🚆</button><button id="thb" aria-label="야간 모드로 바꾸기">🌙</button><button id="crb" aria-label="혼잡도 보기" aria-pressed="false">👥</button></div>
   <button id="lockb" type="button" aria-label="잠긴 자물쇠">🔒</button>
   <div id="sbox" hidden><div class="sbar"><input id="sq" placeholder="역 이름 (초성도 돼요: ㄱㄴ → 강남)" autocomplete="off" enterkeyhint="search" aria-label="역 검색"><button id="sx" type="button" aria-label="검색 닫기">×</button></div><div id="sres" class="sg"></div></div>
-  <div id="crleg" hidden></div><aside id="panel"></aside><div id="toast" role="status" aria-live="polite"></div><div id="fbar" hidden><button type="button" id="fbo"></button><button type="button" id="fbx" aria-label="따라가기 그만">✕</button></div>
+  <div id="crleg" hidden></div><div id="rtleg" hidden></div><aside id="panel"></aside><div id="toast" role="status" aria-live="polite"></div><div id="fbar" hidden><button type="button" id="fbo"></button><button type="button" id="fbx" aria-label="따라가기 그만">✕</button></div>
 </main>
 <section id="game" hidden>
   <div class="gw">
@@ -510,7 +512,7 @@ svg.addEventListener('pointermove',e=>{if(!pts.has(e.pointerId))return;const r=s
  if(drag){if(FOL)stopFollow();const p=pts.get(e.pointerId);vb.x-=(e.clientX-p[0])/r.width*vb.w;vb.y-=(e.clientY-p[1])/r.height*vb.h;setVB()}
  pts.set(e.pointerId,[e.clientX,e.clientY])});
 ['pointerup','pointercancel','pointerleave'].forEach(t=>svg.addEventListener(t,e=>{pts.delete(e.pointerId);pd=0}));
-svg.addEventListener('click',e=>{if(drag)return;const rl=e.target.closest('.rlb');if(rl)return setRegion(rl.dataset.r);const ws=e.target.closest('.wst,.htr');if(ws)return goSt(ws.dataset.n,true);const tr=e.target.closest('.trn');if(tr)return topen(+tr.dataset.r,+tr.dataset.j);const g=e.target.closest('.st,.hst');if(!g)return;g.classList.contains('hst')?hopen(g.dataset.n):open(g.dataset.n)});
+svg.addEventListener('click',e=>{if(drag)return;const rl=e.target.closest('.rlb');if(rl)return setRegion(rl.dataset.r);const ws=e.target.closest('.wst,.htr');if(ws)return goSt(ws.dataset.n,true);const rq=e.target.closest('.rtt');if(rq)return rtTap(rq);const tr=e.target.closest('.trn');if(tr)return topen(+tr.dataset.r,+tr.dataset.j);const g=e.target.closest('.st,.hst');if(!g)return;g.classList.contains('hst')?hopen(g.dataset.n):open(g.dataset.n)});
 // 필터
 let flt=0;const chips=$('chips');
 [0,...Object.keys(L).map(Number)].forEach(k=>{const b=document.createElement('button');b.className='chip'+(k==0?' on':'');b.textContent=k?(L[k].s2||k):'전체';if(k==0)b.style.background='#444';b.dataset.k=k;b.onclick=()=>{flt=k;[...chips.children].forEach(c=>{const on=+c.dataset.k==k;c.classList.toggle('on',on);c.style.background=on?(k?L[k].bg||L[k].c:'#444'):'';c.style.color=on&&k&&L[k].f||''});
@@ -631,34 +633,70 @@ function rtGet(n){if(!RTON||!ST[n]||SREG(n)!='수도권'||ST[n].every(k=>L[k].bo
 function rtSec(x,el){const b=+x.barvlDt||0,cd=x.arvlCd;if(cd=='0'||cd=='1')return 0;if(b>0)return Math.max(0,b-el);
  const m=/(\d+)분\s*(\d+)?초?\s*후/.exec(x.arvlMsg2||'');if(m)return Math.max(0,+m[1]*60+(+m[2]||0)-el);
  if(cd=='3'||cd=='4'||cd=='5')return 75;const k=/\[(\d+)\]번째/.exec(x.arvlMsg2||'');return k?+k[1]*120:9e3}
-function rtMerge(n,Gs){const d=rtGet(n);if(!d||!d.ok)return Gs;const own=new Set(ST[n].map(Number)),G={},el=(Date.now()-d.rcv)/1000;
+function rtMerge(n,Gs){const d=rtGet(n);if(!d||!d.ok||d.none)return Gs;const own=new Set(ST[n].map(Number)),G={},el=(Date.now()-d.rcv)/1000;
  (d.rows||[]).forEach(x=>{const k=RTID[x.subwayId];if(!k||!own.has(k)||(flt&&flt!=k)||x.arvlCd=='2')return;
   const [a,b]=String(x.trainLineNm||'').split(/\s+-\s+/),dir=b?rtPN(b.replace(/방면$/,'')):x.updnLine||'',key=k+'|'+dir;
   const g=G[key]=G[key]||{k,to:dir,rt:1,t:[]};const e=(+x._age||0)+el;
   const a2=(a||'').trim(),dest=/행$/.test(a2)?rtPN(a2.slice(0,-1))+'행':a2||(x.bstatnNm?rtPN(x.bstatnNm)+'행':'');
   g.t.push({x,dest,loc:x.arvlMsg3?rtPN(x.arvlMsg3):'',sec:rtSec(x,e),el:e})});
- const R=Object.values(G);if(!R.length)return Gs;R.forEach(g=>{g.t.sort((p,q)=>p.sec-q.sec);g.t=g.t.slice(0,3)});
+ const R=Object.values(G);R.forEach(g=>{g.t.sort((p,q)=>p.sec-q.sec);g.t=g.t.slice(0,3)});
  // 실시간 정보가 온 방면만 바꾸고, 안 온 방면은 계산값을 그대로 둠 (역 이름 표기가 조금 달라도 같은 방면으로 봄)
  const nm=s=>{s=String(s||'');const i=/\((.*?)\)/.exec(s);return [s,s.replace(/\(.*?\)/g,''),i?i[1]:''].map(v=>v.replace(/역$/,'').trim()).filter(Boolean)};
  const same=(p,q)=>{const a=nm(p),b=nm(q);return a.some(v=>b.includes(v))};
- return [...R,...Gs.filter(g=>!R.some(r=>r.k==g.k&&same(r.to,g.to)))].sort((p,q)=>p.k-q.k||(p.rt?0:1)-(q.rt?0:1)||(p.to>q.to?1:-1))}
+ // 밤(23시~5시 반)에 실시간 정보에 열차가 하나도 없는 방향은 운행이 끝난 걸로 보여줌. 낮에 비어 있으면 계산값을 그대로 둠
+ const hh=new Date().getHours()+new Date().getMinutes()/60,late=hh>=23||hh<5.5,cov=new Set(Object.values(RTID));
+ const rest=Gs.filter(g=>!R.some(r=>r.k==g.k&&same(r.to,g.to))).map(g=>late&&cov.has(+g.k)&&!L[g.k].boat?{...g,end:1}:g);
+ if(!R.length&&!rest.some(g=>g.end))return Gs;
+ return [...R,...rest].sort((p,q)=>p.k-q.k||(p.rt||p.end?0:1)-(q.rt||q.end?0:1)||(p.to>q.to?1:-1))}
 function rtCard(g){const l=L[g.k];let h=`<div class="tr"><div class="th" style="background:${l.bg||l.c};color:${l.f||'#fff'}"><span>${l.n} <span class="rtp">● 실시간</span></span><span>${rte(g.to)}${g.to?' 방면':''}</span></div><div class="arrs">`;
  g.t.forEach(({x,dest,loc,sec})=>{const cd=x.arvlCd,b=+x.barvlDt||0,soon=sec<=90;
   const eta=cd=='0'?'당역 진입':cd=='1'?'당역 도착':(b>0||/분.*후/.test(x.arvlMsg2||''))?(sec<=30?'곧 도착':`${Math.floor(sec/60)}분 ${Math.round(sec%60)}초`):cd=='3'?'전역 출발':cd=='4'?'전역 진입':cd=='5'?'전역 도착':rte(String(x.arvlMsg2||'').replace(/\s*\(.*\)$/,'').replace(/\[(\d+)\]/,'$1'));
   const ex=/급행|특급|ITX/.test(x.btrainSttus||''),info=[loc&&loc!=cur?'지금 '+rte(loc):'',x.btrainNo?rte(x.btrainNo)+'열차':''].filter(Boolean).join(' · ');
   h+=`<div class="arr"><div class="a1"><b>${rte(dest)}</b>${ex?`<span class="tg xp">${rte(x.btrainSttus)}</span>`:''}${x.lstcarAt=='1'?'<span class="tg lt">막차</span>':''}<span class="eta${soon||cd=='0'||cd=='1'?' soon':''}">${eta}</span></div>${info?`<div class="a2">${info}</div>`:''}</div>`});
  return h+`</div><div class="veh">${l.t}</div></div>`}
-function rtNote(n,Gs){const d=RTON&&RTC[n]&&RTC[n].d,any=Gs.some(g=>g.rt);
- if(any){const a=Math.round(Math.min(...Gs.filter(g=>g.rt).flatMap(g=>g.t.map(t=>t.el))));return `<p class="note">※ <span class="rtp rtq">● 실시간</span> 표시가 붙은 칸은 서울시 실시간 도착정보예요 (약 ${a}초 전 정보). 표시가 없는 칸은 배차 간격과 첫차·막차로 계산한 값이에요.</p>`}
+function rtEnd(g){const l=L[g.k];return `<div class="tr"><div class="th" style="background:${l.bg||l.c};color:${l.f||'#fff'}"><span>${l.n} <span class="rtp">● 실시간</span></span><span>${rte(g.to)} 방면</span></div><div class="arrs"><div class="arr"><div class="a1"><b>🌙 다가오는 열차 없음</b><span class="eta">${g.first<Infinity?'첫차 '+hm(g.first):''}</span></div><div class="a2">실시간 정보에 이 방향 열차가 없어요. 오늘 운행이 끝났을 가능성이 커요.</div></div></div><div class="veh">${l.t}</div></div>`}
+function rtNote(n,Gs){const d=RTON&&RTC[n]&&RTC[n].d,any=Gs.some(g=>g.rt||g.end);
+ if(any){const els=Gs.filter(g=>g.rt).flatMap(g=>g.t.map(t=>t.el)),a=Math.round(els.length?Math.min(...els):(Date.now()-d.rcv)/1000);return `<p class="note">※ <span class="rtp rtq">● 실시간</span> 표시가 붙은 칸은 서울시 실시간 도착정보예요 (약 ${a}초 전 정보). 표시가 없는 칸은 배차 간격과 첫차·막차로 계산한 값이에요.</p>`}
  const why=d&&!d.ok?({limit:'오늘 실시간 조회 한도를 다 써서',key:'실시간 인증키가 맞지 않아서',net:'실시간 서버에 연결되지 않아서',api:'서울시 실시간 정보를 받지 못해서'})[d.reason]:'';
  return `<p class="note">※ ${why?why+' ':''}실제 실시간 위치가 아니라, 노선별 실제 운행 계통(행선지)·배차 간격·첫차/막차를 본떠 계산한 도착 정보입니다.</p>`}
+// ===== 실시간 열차 위치: 노선 칩으로 한 노선만 보면서 확대해 있을 때, 30초마다 그 노선 열차를 진짜 위치로 그림 =====
+const RTP={k:0,f:0,busy:false,d:null},rtpEl=new Map();
+const rtpCov=k=>!!k&&Object.values(RTID).includes(+k)&&!L[k].boat&&LREG(k)=='수도권';
+function rtpWant(){return RTON&&!hmode&&rtpCov(flt)&&tOn&&svg.classList.contains('z')&&document.visibilityState!='hidden'}
+setInterval(()=>{if(!rtpWant())return;const k=flt;if(RTP.k!=k){RTP.k=k;RTP.d=null;RTP.f=0}
+ if(RTP.busy||Date.now()-RTP.f<30000)return;RTP.busy=true;
+ fetch('api/positions?line='+encodeURIComponent(L[k].n),{cache:'no-store'}).then(r=>r.json()).then(j=>{j.rcv=Date.now();if(RTP.k==k)RTP.d=j}).catch(()=>{}).finally(()=>{RTP.busy=false;RTP.f=Date.now();window.TQ&&TQ()})},1000);
+function rtpOn(k){return !!k&&RTON&&!hmode&&RTP.k==k&&!!RTP.d&&RTP.d.ok&&Date.now()-RTP.d.rcv<90000}
+// 열차가 지금 있는 역과 상태(진입·도착·출발·전역 출발)로 지도 위 자리를 정함
+function rtpPlace(k,x){const s=rtPN(x.statnNm),g=ADJ[k];if(!P[s]||!g||!g[s])return null;
+ const nb=[...g[s]],up=String(x.updnLine||''),a=L[k].a,i=L[k].loop?a.indexOf(s):-1;let nx=null,pv=null;
+ if(i>=0){const N=a.length,dr=/내선|^0$/.test(up)?1:-1;nx=a[(i+dr+N)%N];pv=a[(i-dr+N)%N]}
+ else{const d=rtPN(x.statnTnm),p=d&&d!=s&&g[d]?bfs(k,s,d):null;if(p&&p.length>1){nx=p[1];pv=nb.find(v=>v!=nx&&!p.includes(v))||null}}
+ const lp=(u,v,f)=>[P[u][0]+(P[v][0]-P[u][0])*f,P[u][1]+(P[v][1]-P[u][1])*f,P[v][0]-P[u][0],P[v][1]-P[u][1]],st=String(x.trainSttus);let q;
+ if(st=='0'&&pv)q=lp(pv,s,.8);else if(st=='2'&&nx)q=lp(s,nx,.2);else if(st=='3'&&pv)q=lp(pv,s,.4);
+ else{const h=nx?lp(s,nx,0):pv?lp(pv,s,1):[0,0,1,0];q=[P[s][0],P[s][1],h[2],h[3]]}
+ return {x:q[0],y:q[1],dx:q[2],dy:q[3],s}}
+function rtpDraw(k,x0,y0,x1,y1){const seen=new Set(),l=L[k];
+ (RTP.d.rows||[]).forEach(x=>{if(RTID[x.subwayId]!=k)return;const p=rtpPlace(k,x);if(!p)return;const key=x.trainNo+'|'+x.updnLine;if(seen.has(key))return;seen.add(key);
+  const L2=Math.hypot(p.dx,p.dy)||1,X=p.x-p.dy/L2*2.6,Y=p.y+p.dx/L2*2.6;let el=rtpEl.get(key);
+  if(X<x0||X>x1||Y<y0||Y>y1){if(el)el.style.display='none';return}
+  if(!el){el=mk('g',{class:'trn rtt'},trg);el.style.transition='none';const g=mk('g',{class:'tn'},el);mk('circle',{class:'rtr',r:9.5},g);mk('circle',{r:9,fill:'transparent'},g);const rt=el._r=mk('g',{},g);
+   mk('rect',{class:'td',x:-6.5,y:-3.6,width:13,height:7.2,rx:3.6,fill:l.c,stroke:'#16191d','stroke-width':1.3},rt);mk('circle',{cx:3.8,cy:0,r:1.5,fill:'#fff'},rt);
+   if(x.directAt=='1'||x.directAt=='7'){el.classList.add('ex');mk('text',{class:'exl',y:2.2},g).textContent='급'}rtpEl.set(key,el);requestAnimationFrame(()=>requestAnimationFrame(()=>{el.style.transition=''}))}
+  el._x=x;el._s=p.s;el.style.display='';el.style.transform=`translate(${X.toFixed(1)}px,${Y.toFixed(1)}px)`;el._r.setAttribute('transform',`rotate(${(Math.atan2(p.dy,p.dx)*57.2958).toFixed(0)})`)});
+ for(const [key,el] of rtpEl)if(!seen.has(key)){el.remove();rtpEl.delete(key)}}
+function rtpClear(){if(!rtpEl.size)return;for(const el of rtpEl.values())el.remove();rtpEl.clear()}
+function rtpLeg(){const e=$('rtleg');if(!e)return;const on=rtpOn(flt)&&tOn&&svg.classList.contains('z');e.hidden=!on;if(!on)return;
+ const rs=(RTP.d.rows||[]).filter(x=>RTID[x.subwayId]==flt),n=new Set(rs.map(x=>x.trainNo)).size,a=Math.round((Date.now()-RTP.d.rcv)/1000+(rs.length?Math.min(...rs.map(x=>+x._age||0)):0));
+ e.textContent=n?`● ${L[flt].n} 실시간 위치 · 열차 ${n}대 · ${a}초 전`:`● ${L[flt].n} 실시간: 지금 다니는 열차가 없어요`}
+function rtTap(el){const x=el._x||{},st={0:'진입',1:'도착',2:'출발',3:'전역 출발'}[x.trainSttus]||'';toast(`${L[flt]?L[flt].n:''} ${rtPN(x.statnTnm)}행 · ${x.trainNo}열차 · 지금 ${rtPN(x.statnNm)} ${st}`,3500);if(el._s)open(el._s)}
 function render(){if(!cur)return;const now=nowM(),Gs=rtMerge(cur,arrivals(cur));
  const tags=ST[cur].map(k=>`<span class="badge" style="background:${L[k].bg||L[k].c};color:${L[k].f||'#fff'}">${L[k].s2||k}</span>`).join('');
  let h=`<div class="ph"><div><b>${cur}</b>${tags}</div><span class="pha"><button class="fvb" data-fav="${cur}" aria-label="즐겨찾기" aria-pressed="${FAV.includes(cur)}">${FAV.includes(cur)?'★':'☆'}</button><button id="cl" aria-label="닫기">×</button></span></div><div class="sact"><button type="button" data-ra="${cur}">🟢 여기서 출발</button><button type="button" data-rb="${cur}">🔴 여기로 도착</button></div><div class="sact"><button type="button" class="stg" data-stamp="${cur}" data-sk="g" aria-pressed="${VIS[cur]?.k=='g'}">${VIS[cur]?.k=='g'?'🥇 내린 역 ✓':'🥇 내렸어요'}</button><button type="button" class="sts" data-stamp="${cur}" data-sk="s" aria-pressed="${VIS[cur]?.k=='s'}">${VIS[cur]?.k=='s'?'🥈 지나간 역 ✓':'🥈 지나갔어요'}</button></div><div id="sphslot"></div>`+xfer(cur);
  {const k0=ST[cur].find(x=>!L[x].boat);if(k0&&window.CFREADY){const cr=stCrowd(cur,k0,false,false,true),lv=cr.wait<25?0:cr.wait<80?1:cr.wait<200?2:3;h+=`<div class="crl">👥 지금 승강장: <b style="color:${CRC[lv]}">${CRE[lv]} ${CRN[lv]}</b> · 한 방향에 약 ${cr.wait.toLocaleString()}명 기다려요<br><small>이용객 통계(하루 ${fmtMan(cr.day)}명${cr.est?', 추정':''})와 지금 시간대로 어림한 값이에요.</small></div>`}}
  if(window.EVST)h+=EVST(cur);
  if(!Gs.length)h+='<p class="note">선택한 노선의 열차가 이 역에 서지 않아요.</p>';
- Gs.forEach(g=>{if(g.rt){h+=rtCard(g);return}const l=L[g.k];h+=`<div class="tr"><div class="th" style="background:${l.bg||l.c};color:${l.f||'#fff'}"><span>${l.n}</span><span>${g.to} 방면${g.last>0?` · ${l.boat?'막배':'막차'} ${hm(g.last)}`:''}</span></div><div class="arrs">`;
+ Gs.forEach(g=>{if(g.rt){h+=rtCard(g);return}if(g.end){h+=rtEnd(g);return}const l=L[g.k];h+=`<div class="tr"><div class="th" style="background:${l.bg||l.c};color:${l.f||'#fff'}"><span>${l.n}</span><span>${g.to} 방면${g.last>0?` · ${l.boat?'막배':'막차'} ${hm(g.last)}`:''}</span></div><div class="arrs">`;
   if(g.last>0&&g.last>=now&&g.last-now<=40)h+=`<div class="arr lw">⏰ ${l.boat?'막배':'막차'}까지 ${Math.max(1,Math.round(g.last-now))}분 남았어요 (${hm(g.last)})</div>`;
   const bt=l.boat;if(!g.t.length)h+=`<div class="arr"><div class="a1"><b>운행 종료</b><span class="eta">${bt?'첫배':'첫차'} ${hm(g.first)}</span></div></div>`;
   g.t.forEach(x=>{const s=status(x.r,x.j,x.i,now),sec=Math.round((x.ta-now)*60),eta=s.w==3?s.t:sec<=30?(x.i?'곧 도착':'곧 출발'):sec>=3600?hm(x.ta)+(x.i?' 도착':' 출발'):`${Math.floor(sec/60)}분 ${sec%60}초`;
@@ -895,8 +933,8 @@ function tpos(r,j,now){const e=now-r.dep[j],c=r.cum,N=c.length;if(e<0||e>=c[N-1]
  const a=r.path[q],b=r.path[q+1],tt=c[q+1]-c[q]-r.dw,f=Math.min(1,Math.max(0,(e-c[q]-r.dw)/(tt>0?tt:1))),p=along(r.l.boat?bpoly(a,b):r.ix?(r._sp=r._sp||{})[q]||(r._sp[q]=r.fx.slice(r.ix[q],r.ix[q+1]+1).map(n=>P[n])):[P[a],P[b]],f);
  return {x:p[0],y:p[1],dx:p[2],dy:p[3],q,stop:e-c[q]<r.dw}}
 // 역 이름이 보일 만큼 확대했을 때만 열차를 그림 (축소 상태에서는 숨김)
-function tick(){svg.classList.toggle('notr',!tOn);htick(nowM());if(hmode||!tOn||!svg.classList.contains('z'))return;const now=nowM(),seen=new Set(),m=80,x0=vb.x-m,y0=vb.y-m,x1=vb.x+vb.w+m,y1=vb.y+vb.h+m;
- RUNS.forEach((r,ri)=>{if(flt&&r.k!=flt)return;const T=r.cum[r.cum.length-1],D=r.dep;let lo=0,hi=D.length;while(lo<hi){const md=(lo+hi)>>1;if(D[md]<now-T)lo=md+1;else hi=md}
+function tick(){rtpLeg();svg.classList.toggle('notr',!tOn);htick(nowM());if(hmode||!tOn||!svg.classList.contains('z'))return;const RTPK=rtpOn(flt)?flt:0,now=nowM(),seen=new Set(),m=80,x0=vb.x-m,y0=vb.y-m,x1=vb.x+vb.w+m,y1=vb.y+vb.h+m;
+ RUNS.forEach((r,ri)=>{if(flt&&r.k!=flt)return;if(RTPK&&r.k==RTPK)return;const T=r.cum[r.cum.length-1],D=r.dep;let lo=0,hi=D.length;while(lo<hi){const md=(lo+hi)>>1;if(D[md]<now-T)lo=md+1;else hi=md}
   for(let j=lo;j<D.length&&D[j]<=now;j++){const p=tpos(r,j,now);if(!p)continue;const key=ri+':'+j;seen.add(key);
    // 진행 방향 오른쪽으로 살짝 비켜 그려서 상·하행이 겹치지 않게
    const L2=Math.hypot(p.dx,p.dy)||1,x=p.x-p.dy/L2*2.6,y=p.y+p.dx/L2*2.6;let el=tEl.get(key);
@@ -905,7 +943,8 @@ function tick(){svg.classList.toggle('notr',!tOn);htick(nowM());if(hmode||!tOn||
    if(!el){el=mk('g',{class:'trn'},trg);el.dataset.r=ri;el.dataset.j=j;const g=mk('g',{class:'tn'},el);mk('circle',{class:'hal',r:17,fill:'url(#tglow)'},g);mk('circle',{r:9,fill:'transparent'},g);const rt=el._r=mk('g',{},g),B=r.l.boat;
     mk('rect',{class:'td',x:B?-7.5:-6.5,y:B?-4.2:-3.6,width:B?15:13,height:B?8.4:7.2,rx:B?2.6:3.6,fill:r.l.c,stroke:'#16191d','stroke-width':1.3},rt);mk('circle',{cx:B?4.6:3.8,cy:0,r:1.5,fill:'#fff'},rt);if(r.ex){el.classList.add('ex');mk('text',{class:'exl',y:2.2},g).textContent='급'}tEl.set(key,el)}
    el.style.display='';if(window.CROWD)el.dataset.cl=trLv(trLoad(r,p.q,j));el.classList.toggle('hot',!!window.HOT&&HOT.has(key));el.setAttribute('transform',`translate(${x.toFixed(1)} ${y.toFixed(1)})`);el._r.setAttribute('transform',`rotate(${(Math.atan2(p.dy,p.dx)*57.2958).toFixed(0)})`);el.classList.toggle('sel',(!!tsel&&tsel.ri==ri&&tsel.j==j)||(FOL&&!!fsel&&fsel.ri==ri&&fsel.j==j)||(!!RIDE&&RIDE.ri==ri&&RIDE.j==j))}});
- for(const [k,el] of tEl)if(!seen.has(k)){el.remove();tEl.delete(k)}}
+ for(const [k,el] of tEl)if(!seen.has(k)){el.remove();tEl.delete(k)}
+ if(RTPK)rtpDraw(RTPK,x0,y0,x1,y1);else rtpClear()}
 let tq=0;window.TQ=()=>{if(FOL)return;if(!tq)tq=requestAnimationFrame(()=>{tq=0;tick()})};
 setInterval(tick,500);tick();
 $('tt').setAttribute('aria-pressed',tOn);

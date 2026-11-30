@@ -4,6 +4,7 @@
 //  GET  /                    → index.html (지하철 페이지)
 //  GET  /api/arrivals?st=강남  → 서울시 실시간 도착정보를 받아 그대로 넘겨줌 (역마다 잠깐 저장해 두고 돌려씀)
 //  GET  /api/arrivals?ping=1  → 서버가 켜져 있는지, 인증키가 들어 있는지
+//  GET  /api/positions?line=7호선 → 그 노선 열차들이 지금 어느 역에 있는지 (노선마다 잠깐 저장해 두고 돌려씀)
 //  GET  /api/ranks            → 게임 전체 랭킹
 //  POST /api/ranks            → 게임 기록 올리기
 'use strict';
@@ -16,6 +17,8 @@ loadEnv(path.join(ROOT, '.env'));
 
 const PORT = +process.env.PORT || 8080;
 const KEY = (process.env.SEOUL_API_KEY || '').trim();
+// 열차 위치용 키를 따로 넣으면 위치 조회는 그 키로 해서 하루 한도를 따로 써요 (없으면 위 키를 같이 써요)
+const POS_KEY = (process.env.SEOUL_POS_KEY || '').trim() || KEY;
 const API_BASE = (process.env.SEOUL_API_BASE || 'http://swopenapi.seoul.go.kr').replace(/\/$/, '');
 const TTL = Math.max(10, +process.env.CACHE_SECONDS || 30) * 1000; // 같은 역은 이 시간 동안 다시 묻지 않음
 const LIMIT = +process.env.DAILY_LIMIT || 950;                       // 하루 1,000건 한도보다 조금 아래에서 멈춤
@@ -59,30 +62,42 @@ const ALIAS = {
 };
 // 서울시 API가 아는 역 이름 목록 (없는 역은 묻지 않아서 하루 한도를 아껴요). 파일이 없으면 다 물어봐요.
 const STATIONS = new Set(readJSON(path.join(ROOT, 'stations.json'), []));
-const KEEP = ['subwayId', 'updnLine', 'trainLineNm', 'bstatnNm', 'barvlDt', 'btrainNo', 'btrainSttus',
-  'arvlMsg2', 'arvlMsg3', 'arvlCd', 'lstcarAt', 'recptnDt', 'ordkey'];
+// 서울시 API에서 받아 오는 두 가지: 역별 도착정보, 노선별 열차 위치
+const SVC = {
+  arr: { path: 'realtimeStationArrival', n: 40, list: 'realtimeArrivalList',
+    keep: ['subwayId', 'updnLine', 'trainLineNm', 'bstatnNm', 'barvlDt', 'btrainNo', 'btrainSttus', 'arvlMsg2', 'arvlMsg3', 'arvlCd', 'lstcarAt', 'recptnDt', 'ordkey'] },
+  pos: { path: 'realtimePosition', n: 200, list: 'realtimePositionList',
+    keep: ['subwayId', 'statnNm', 'trainNo', 'updnLine', 'statnTnm', 'trainSttus', 'directAt', 'lstcarAt', 'recptnDt'] },
+};
+// 열차 위치를 물어볼 수 있는 노선 이름 (실시간도착_역정보 엑셀의 호선이름)
+const LINES = new Set(['1호선', '2호선', '3호선', '4호선', '5호선', '6호선', '7호선', '8호선', '9호선', '경의중앙선', '공항철도', '경춘선', '수인분당선', '신분당선', '경강선', '우이신설선', '서해선', '신림선', 'GTX-A']);
 
 // ---------- 하루 호출 수 (한국 시간 자정에 초기화) ----------
 const kstDay = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
-let usage = readJSON(USAGE_FILE, { day: kstDay(), n: 0 });
-function useOne() {
+// 키마다 따로 셈: 'arr'(도착정보 키), 'pos'(위치 키를 따로 넣었을 때)
+const bucket = kind => (kind === 'pos' && POS_KEY !== KEY ? 'pos' : 'arr');
+let usage = readJSON(USAGE_FILE, null);
+if (!usage || typeof usage.n !== 'object') usage = { day: kstDay(), n: {} };
+function useOne(b) {
   const d = kstDay();
-  if (usage.day !== d) usage = { day: d, n: 0 };
-  if (usage.n >= LIMIT) return false;
-  usage.n++;
+  if (usage.day !== d) usage = { day: d, n: {} };
+  if ((usage.n[b] || 0) >= LIMIT) return false;
+  usage.n[b] = (usage.n[b] || 0) + 1;
   writeLater(USAGE_FILE, () => usage);
   return true;
 }
 
-// ---------- 실시간 도착정보 ----------
-const cache = new Map();   // 역 이름 → { at, rows, err }
-const pending = new Map(); // 역 이름 → 진행 중인 요청
+// ---------- 실시간 정보 받아 오기 ----------
+const cache = new Map();   // '종류|이름' → { at, rows }
+const pending = new Map(); // '종류|이름' → 진행 중인 요청
 
 const recptnMs = s => { const t = Date.parse(String(s || '').trim().replace(' ', 'T').replace(/\.\d+$/, '') + '+09:00'); return isNaN(t) ? null : t; };
 
-async function fetchStation(name) {
-  if (!useOne()) return { err: 'limit' };
-  const url = `${API_BASE}/api/subway/${encodeURIComponent(KEY)}/json/realtimeStationArrival/0/40/${encodeURIComponent(name)}`;
+async function fetchApi(kind, name) {
+  const b = bucket(kind);
+  if (!useOne(b)) return { err: 'limit' };
+  const S = SVC[kind];
+  const url = `${API_BASE}/api/subway/${encodeURIComponent(kind === 'pos' ? POS_KEY : KEY)}/json/${S.path}/0/${S.n}/${encodeURIComponent(name)}`;
   const ctl = new AbortController();
   const tm = setTimeout(() => ctl.abort(), 8000);
   try {
@@ -90,10 +105,10 @@ async function fetchStation(name) {
     const j = await r.json();
     const em = j.errorMessage || j || {};
     const code = String(em.code || '');
-    if (Array.isArray(j.realtimeArrivalList)) {
-      const rows = j.realtimeArrivalList.map(x => {
+    if (Array.isArray(j[S.list])) {
+      const rows = j[S.list].map(x => {
         const o = {};
-        KEEP.forEach(k => { if (x[k] != null) o[k] = String(x[k]); });
+        S.keep.forEach(k => { if (x[k] != null) o[k] = String(x[k]); });
         o._t = recptnMs(x.recptnDt);
         return o;
       });
@@ -101,7 +116,7 @@ async function fetchStation(name) {
     }
     if (code === 'INFO-200') return { at: Date.now(), rows: [] };                // 해당 데이터 없음
     if (code === 'INFO-100' || /인증키/.test(em.message || '')) return { err: 'key' }; // 인증키 문제
-    if (code === 'ERROR-337') { usage.n = LIMIT; return { err: 'limit' }; }       // 하루 한도 초과
+    if (code === 'ERROR-337') { usage.n[b] = LIMIT; return { err: 'limit' }; }       // 하루 한도 초과
     return { err: 'api', msg: String(em.message || code || r.status).slice(0, 120) };
   } catch (e) {
     return { err: 'net' };
@@ -113,7 +128,7 @@ async function fetchStation(name) {
 async function arrivals(st) {
   const names = (ALIAS[st] || [st]).filter(n => !STATIONS.size || STATIONS.has(n));
   if (!names.length) return { at: Date.now(), rows: [], none: true };
-  const rs = await Promise.all(names.map(arrivalsOne));
+  const rs = await Promise.all(names.map(n => getOne('arr', n)));
   const ok = rs.filter(r => !r.err);
   if (!ok.length) return rs[0];
   const seen = new Set(), rows = [];
@@ -124,17 +139,18 @@ async function arrivals(st) {
   return { at: Math.min(...ok.map(r => r.at)), rows, stale: ok.some(r => r.stale) };
 }
 
-async function arrivalsOne(name) {
-  const c = cache.get(name);
+async function getOne(kind, name) {
+  const id = kind + '|' + name;
+  const c = cache.get(id);
   if (c && Date.now() - c.at < TTL) return c;
-  if (!pending.has(name)) {
-    pending.set(name, fetchStation(name).then(res => {
-      if (!res.err) cache.set(name, res);
+  if (!pending.has(id)) {
+    pending.set(id, fetchApi(kind, name).then(res => {
+      if (!res.err) cache.set(id, res);
       if (cache.size > 800) cache.delete(cache.keys().next().value);
       return res;
-    }).finally(() => pending.delete(name)));
+    }).finally(() => pending.delete(id)));
   }
-  const res = await pending.get(name);
+  const res = await pending.get(id);
   if (res.err) {
     // 새로 못 받았으면 3분 안쪽의 예전 정보라도 돌려줌
     if (c && Date.now() - c.at < 180e3) return { ...c, stale: true };
@@ -194,6 +210,15 @@ http.createServer(async (req, res) => {
       return send(res, 200, { ok: true, st, at: r.at, stale: !!r.stale, none: !!r.none, rows: outRows(r.rows) });
     }
 
+    if (req.method === 'GET' && p === '/api/positions') {
+      const line = (u.searchParams.get('line') || '').trim();
+      if (!LINES.has(line)) return send(res, 400, { ok: false, reason: 'line' });
+      if (!POS_KEY) return send(res, 200, { ok: false, reason: 'nokey' });
+      const r = await getOne('pos', line);
+      if (r.err) return send(res, 200, { ok: false, reason: r.err, msg: r.msg });
+      return send(res, 200, { ok: true, line, at: r.at, stale: !!r.stale, rows: outRows(r.rows) });
+    }
+
     if (p === '/api/ranks') {
       if (req.method === 'GET') return send(res, 200, { ranks: Object.values(ranks) });
       if (req.method === 'POST') {
@@ -213,6 +238,7 @@ http.createServer(async (req, res) => {
 }).listen(PORT, () => {
   console.log(`🚇 http://localhost:${PORT} 에서 열렸어요`);
   console.log(KEY ? '✅ 실시간 인증키가 들어 있어요' : '⚠️  SEOUL_API_KEY가 없어서 도착 정보는 계산값으로만 보여줘요 (.env 파일에 넣어 주세요)');
+  if (POS_KEY && POS_KEY !== KEY) console.log('✅ 열차 위치용 인증키도 따로 들어 있어요 (하루 한도를 따로 써요)');
 });
 
 // ---------- 작은 도우미 ----------
