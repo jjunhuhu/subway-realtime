@@ -247,10 +247,10 @@ const send = (res, code, body, type = 'application/json; charset=utf-8') => {
 
 http.createServer(async (req, res) => {
   try {
-    const u = new URL(req.url, 'http://x');
+    const u = new URL(String(req.url || '/').replace(/^\/{2,}/, '/'), 'http://x'); // 주소 앞 '//'(빗금 두 개)도 첫 화면으로
     const p = u.pathname;
 
-    if (req.method === 'GET' && (p === '/' || p === '/index.html')) {
+    if ((req.method === 'GET' || req.method === 'HEAD') && (p === '/' || p === '/index.html')) {
       return fs.readFile(PAGE, (e, buf) => e ? send(res, 500, 'index.html을 찾을 수 없어요', 'text/plain; charset=utf-8') : send(res, 200, patchPage(buf), 'text/html; charset=utf-8'));
     }
 
@@ -289,7 +289,14 @@ http.createServer(async (req, res) => {
       return send(res, 200, { ok: true, st, area, stns: CITY.areas[area] || [st], own: CITY_OWN[area] || [st], age: Math.round((Date.now() - at) / 1000), ...o });
     }
 
-    if (req.method === 'GET' && pwa(p, res)) return;
+    if ((req.method === 'GET' || req.method === 'HEAD') && pwa(p, res)) return;
+
+    // 주소 뒤에 다른 글자가 붙어서 온 경우(메신저가 링크에 글자를 붙이거나, 잘못 옮겨 적은 경우)에도 지도가 열리게 첫 화면으로 보냄.
+    // 기능 주소(/api/...)나 파일처럼 생긴 주소(점이 있는 주소)만 '없음'으로 답함
+    if ((req.method === 'GET' || req.method === 'HEAD') && !p.startsWith('/api/') && !/\.[A-Za-z0-9]{1,8}$/.test(p)) {
+      res.writeHead(302, { Location: '/' + (u.search || ''), 'Cache-Control': 'no-store' });
+      return res.end();
+    }
 
     send(res, 404, { error: 'not found' });
   } catch (e) {
