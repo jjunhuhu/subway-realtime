@@ -86,16 +86,6 @@ function rtpPlace(k,x){const s=rtPN(x.statnNm),g=ADJ[k];if(!P[s]||!g||!g[s])retu
  if(st=='0'&&pv)q=lp(pv,s,.75);else if(st=='1'&&pv)q=near(pv,6);else if(st=='2'&&nx)q=lp(s,nx,.2);else if(st=='3'&&pv)q=lp(pv,s,.4);
  else{const h=nx?lp(s,nx,0):pv?lp(pv,s,1):[0,0,1,0];q=[P[s][0],P[s][1],h[2],h[3]]}
  return {x:q[0],y:q[1],dx:q[2],dy:q[3],s}}
-function rtpDrawAll(S,x0,y0,x1,y1){const seen=new Set();
- if(S)for(const k of S){const l=L[k];rtpRows(k).forEach(x=>{const p=rtpPlace(k,x);if(!p)return;const key=k+'|'+x.trainNo+'|'+x.updnLine;if(seen.has(key))return;seen.add(key);
-  const L2=Math.hypot(p.dx,p.dy)||1,o=(window.TSV||.5)*5.4,X=p.x-p.dy/L2*o,Y=p.y+p.dx/L2*o;let el=rtpEl.get(key);
-  if(X<x0||X>x1||Y<y0||Y>y1){if(el)el.style.display='none';return}
-  if(!el){el=mk('g',{class:'trn rtt'},trg);el.style.transition='none';const g=mk('g',{class:'tn'},el);mk('circle',{r:window.TRH||9,fill:'transparent'},g);const rt=el._r=mk('g',{},g);
-   // 3칸 열차 + 가운데칸 지붕의 빨간 불 = 실시간 위치
-   if(window.TRN){TRN(rt,l.c);mk('circle',{class:'tlv',cx:0,cy:0,r:1.9},rt)}else{mk('rect',{class:'td',x:-6.5,y:-3.6,width:13,height:7.2,rx:3.6,fill:l.c},rt);mk('circle',{cx:3.8,cy:0,r:1.5,fill:'#fff'},rt)}
-   if(x.directAt=='1'||x.directAt=='7'){el.classList.add('ex');window.EXB?EXB(g):mk('text',{class:'exl',y:2.2},g).textContent='급'}rtpEl.set(key,el);requestAnimationFrame(()=>requestAnimationFrame(()=>{el.style.transition=''}))}
-  el._x=x;el._k=k;el._s=p.s;el.style.display='';const tf=`translate(${X.toFixed(1)}px,${Y.toFixed(1)}px)`,rf=`rotate(${(Math.atan2(p.dy,p.dx)*57.2958).toFixed(0)})`;if(el._tf!==tf){el._tf=tf;el.style.transform=tf}if(el._rf!==rf){el._rf=rf;el._r.setAttribute('transform',rf)}})}
- for(const [key,el] of rtpEl)if(!seen.has(key)){el.remove();rtpEl.delete(key)}}
 // (예전 페이지와 맞추기)
 function rtpOn(k){const s=rtpBase()&&k?new Set(rtpVis(vb.x-80,vb.y-80,vb.x+vb.w+80,vb.y+vb.h+80).filter(rtpOk)):null;return !!s&&s.has(+k)}
 function rtpDraw(k,x0,y0,x1,y1){rtpDrawAll(new Set([+k]),x0,y0,x1,y1)}
@@ -132,3 +122,264 @@ window.CRLIVE=(n,base)=>{const c=CRD[n],d=c&&c.d;if(!d||!d.ok||!d.sub||!d.sub.on
 // 역 정보 판 혼잡 줄 아래 설명 (실시간일 때)
 window.crNote=lv=>{const d=lv.d,t=/\d{1,2}:\d{2}/.exec(d.ptime||'');const a=d.sub.on30,f=v=>Math.round(v).toLocaleString();
  return `<small><b class="crlv">실시간</b> 서울시 실시간 도시데이터로 바로잡은 값이에요${t?` (${t[0]} 기준)`:''}. 최근 30분 동안 ${rte(d.area)} 근처 역${(d.stns||[]).length>1?` ${d.stns.length}곳`:''}에서 ${f(a[0])}~${f(a[1])}명이 탔고, 주변 인구는 '${rte(d.lvl||'정보 없음')}'이에요.</small>`};
+// ===== 실시간 열차를 부드럽게 =====
+// 서울시 열차 위치는 '어느 역에 진입·도착·출발'처럼 역 단위로, 그것도 20초마다 와서 그대로 그리면 멈췄다가 한 번에 뜀.
+// 받은 위치에서부터 역 사이 운행 시간대로 '지금쯤 여기'를 계속 움직여 그리고,
+// 새 위치가 오면 순간이동 없이 속도를 살짝 올리거나 늦춰서 맞춤 (뒤로는 가지 않음)
+const RTS=new Map();let rtsRaf=0,rtsT=0,rtsW=0;
+const rtsRM=window.matchMedia?matchMedia('(prefers-reduced-motion: reduce)'):{matches:false};
+// 역 사이 운행 시간(초). 처음엔 노선마다 시간표 어림의 평균 ×0.8 (서울 지하철은 한 역에 2분 안팎)로 시작해서,
+// 실시간 열차가 실제로 역과 역 사이를 달린 시간을 볼 때마다 그 구간과 노선 평균을 고침
+const RTL={},RTO={},RDW=25;
+function rtsLine(k){if(RTL[k]==null){const a=L[k].a,id={};let s=0,n=0;
+  RUNS.forEach(r=>{if(r.k!=k||r.ix||r.l.boat)return;for(let q=0;q+1<r.path.length;q++)id[r.path[q]+'|'+r.path[q+1]]=(r.cum[q+1]-r.cum[q])*60});
+  for(let i=1;i<a.length;i++){const v=id[a[i-1]+'|'+a[i]]||id[a[i]+'|'+a[i-1]];if(v){s+=v;n++}}
+  RTL[k]=Math.max(50,Math.min(400,(n?s/n:150)*.8-RDW))}
+ return RTL[k]}
+const segT=(k,a,b)=>RTO[k+'|'+a+'|'+b]||RTO[k+'|'+b+'|'+a]||rtsLine(k);
+function rtsLearn(k,a,b,obs){if(!(obs>=30&&obs<=600))return;const id=k+'|'+a+'|'+b,o=RTO[id];RTO[id]=o?o*.5+obs*.5:obs;RTL[k]=rtsLine(k)*.85+obs*.15}
+const rtsDir=x=>/내선|^0$/.test(String(x.updnLine||''))?1:-1;
+const rtsLoop=(k,x,s)=>!!L[k].loop&&L[k].a.includes(s)&&L[k].a.includes(rtPN(x.statnNm));
+// 이 열차가 가는 쪽으로 from부터 n역
+function rtsFwd(k,x,from,n){const a=L[k].a;
+ if(rtsLoop(k,x,from)){const N=a.length,d=rtsDir(x),i=a.indexOf(from),o=[];for(let m=0;m<Math.min(n,N);m++)o.push(a[((i+d*m)%N+N)%N]);return o}
+ const t=rtPN(x.statnTnm);if(!t||!ADJ[k][t]||t==from)return [from];const p=bfs(k,from,t);return p?p.slice(0,n):[from]}
+// 지나온 쪽으로 m역 (앞에 올수록 먼 역)
+function rtsBack(k,x,from,nx,m){const a=L[k].a,o=[];let c=from,f=nx;
+ for(let i=0;i<m;i++){let v=null;if(rtsLoop(k,x,c)){const N=a.length;v=a[((a.indexOf(c)-rtsDir(x))%N+N)%N]}else v=[...(ADJ[k][c]||[])].find(u=>u!=f&&u!=from&&!o.includes(u))||null;
+  if(!v)break;o.unshift(v);f=c;c=v}
+ return o}
+// from 앞뒤로 이은 경로: r 역들, S 각 역에 닿는 시각(초, 경로 첫 역이 0), w 각 역 정차 시간, i0 from의 자리
+function rtsRoute(k,x,from){if(!ADJ[k]||!ADJ[k][from]||!P[from])return null;const f=rtsFwd(k,x,from,10),b=rtsBack(k,x,from,f[1],2),r=[...b,...f].filter(n=>P[n]),S=[0],w=[];
+ if(r[b.length]!=from)return null;
+ for(let i=0;i<r.length;i++){w.push(RDW);if(i+1<r.length)S.push(S[i]+RDW+segT(k,r[i],r[i+1]))}
+ return {r,S,w,i0:b.length}}
+// 받은 위치(경로의 j번째 역, 상태)를 경로 위 시각으로. 상태: 0 진입, 1 도착, 2 출발, 3 전역 출발
+function rtsAt(R,j,st){const S=R.S,w=R.w;
+ if(st=='1')return S[j]+2;if(st=='2')return Math.min(S[j]+w[j]+2,S[S.length-1]);
+ if(j>0&&st=='0')return S[j]-12;if(j>0&&st=='3')return S[j-1]+w[j-1]+2;return S[j]}
+const rtsSeg=(R,t)=>{let i=0;while(i+1<R.S.length&&R.S[i+1]<=t)i++;return i};
+// 역에 선 열차는 역 한가운데가 아니라 들어온 쪽으로 조금 앞에 (환승역에서 여러 노선 열차가 한 점에 겹치지 않게)
+function rtsStop(R,i){const s=P[R.r[i]];if(!i)return s;const p=P[R.r[i-1]],dx=s[0]-p[0],dy=s[1]-p[1],l=Math.hypot(dx,dy)||1,d=Math.min(6,l*.35)/l;return [s[0]-dx*d,s[1]-dy*d]}
+// 경로 위 시각 t에 열차가 있는 자리와 방향
+function rtsPos(R,t){const i=rtsSeg(R,t),r=R.r,e=t-R.S[i],s=P[r[i]];
+ if(i+1>=r.length||e<R.w[i]){const q=rtsStop(R,i),u=i?P[r[i-1]]:s,v=i?s:i+1<r.length?P[r[i+1]]:s;return {x:q[0],y:q[1],a:Math.atan2(v[1]-u[1],v[0]-u[0]),s:r[i]}}
+ const run=R.S[i+1]-R.S[i]-R.w[i],f=Math.min(1,Math.max(0,(e-R.w[i])/(run||1))),g=f*.4+f*f*(3-2*f)*.6; // 떠날 때·설 때 조금 천천히
+ const h=along([rtsStop(R,i),s,rtsStop(R,i+1)],g),n=P[r[i+1]],dx=h[2]||n[0]-s[0],dy=h[3]||n[1]-s[1];
+ return {x:h[0],y:h[1],a:Math.atan2(dy,dx),s:f<.5?r[i]:r[i+1]}}
+// 새 위치가 오면: 지금 그리는 자리는 그대로 두고(구간 안 몇 % 지점인지 그대로) 맞춰 갈 목표만 바꿈.
+// 처음 보는 열차나 너무 어긋난 열차만 바로 그 자리로
+function rtsSync(T,k,x,t0){const s=rtPN(x.statnNm),st=String(x.trainSttus);if(!P[s]||!ADJ[k]||!ADJ[k][s])return null;
+ // 지난번 '출발'부터 이번 '진입·도착'까지 걸린 시간으로 그 구간 운행 시간을 배움
+ let got=false;if(T&&T.dep&&(st=='1'||st=='0')){const R0=T.R,i=R0.r.indexOf(T.dep.s);if(i>=0&&R0.r[i+1]==s){rtsLearn(k,T.dep.s,s,(t0-T.dep.t)/1000+(st=='0'?12:0));got=true}}
+ let R=null,cur=null,j=0;
+ if(T){const i=rtsSeg(T.R,T.tau),A=T.R.r[i],e=T.tau-T.R.S[i],w0=T.R.w[i],run0=i+1<T.R.S.length?T.R.S[i+1]-T.R.S[i]-w0:0;
+  for(const from of A==s?[s]:[A,s]){const Q=rtsRoute(k,x,from);if(!Q)continue;const ia=from==A?Q.i0:Q.r.indexOf(A),js=from==s?Q.i0:Q.r.indexOf(s);
+   if(ia<0||js<0)continue;R=Q;j=js;const run1=ia+1<Q.S.length?Q.S[ia+1]-Q.S[ia]-Q.w[ia]:0;
+   cur=Q.S[ia]+(e<w0||!run0||!run1?Math.min(e,Q.w[ia]):Q.w[ia]+(e-w0)/run0*run1);break}}
+ if(!R){R=rtsRoute(k,x,s);if(!R)return null;j=R.i0}
+ const rep=rtsAt(R,j,st),max=R.S[Math.min(j+1,R.S.length-1)],tg=Math.min(max,rep+Math.max(0,Date.now()-t0)/1000);
+ if(cur==null||Math.abs(tg-cur)>100)cur=tg;
+ const dep=st=='2'?{s,t:t0}:st=='3'&&j>0?{s:R.r[j-1],t:t0}:got?null:T&&T.dep;
+ return {a:T?T.a:null,R,tau:cur,rep,t0,max,dep}}
+// 목표보다 늦으면 조금 빨리(최대 6배), 앞서면 천천히 (8초 넘게 앞서면 그 자리에서 기다림). 오래 화면을 떠났다 오면 바로 그 자리로
+function rtsStep(T,dt,now){const tg=Math.min(T.max,T.rep+Math.max(0,now-T.t0)/1000),g=tg-T.tau;
+ if(g>100){T.tau=tg;return}T.tau+=dt*(g>0?Math.min(6,1+g/6):Math.max(0,1+g/8))}
+// 실시간 열차는 지도 위에 얹은 투명한 판(#rtov)에 열차마다 작은 조각으로 따로 올려서 그림.
+// 지도 SVG 안에서 열차를 움직이면 지도 전체를 다시 그려서 폰이 힘든데, 따로 올린 조각은 자리만 옮기면 돼서(다시 그리지 않음) 매 프레임 움직여도 가벼움.
+// 모양·색은 계산 열차(지도 SVG의 3칸 열차)와 똑같고, 크기도 지도 확대에 맞춤
+const RCL=['night','crowd'];let rtov=null,rtsK=0,rtsCl='';
+function rtsOv(){if(rtov)return rtov;rtov=document.createElement('div');rtov.id='rtov';rtov.setAttribute('aria-hidden','true');svg.after(rtov);
+ const cs=document.createElement('style');cs.textContent='#rtov{position:absolute;left:0;top:0;width:0;height:0;overflow:visible;pointer-events:none;z-index:1}#rtov .rtd{position:absolute;left:0;top:0;width:0;height:0;will-change:transform}#rtov .rtd>svg{position:absolute;overflow:visible;display:block}#rtov .rtd>svg{will-change:transform}';document.head.appendChild(cs);
+ // 지도 화면·밤/혼잡 모양이 바뀌면 바로 따라감
+ new MutationObserver(()=>{rtsK=0;rtsPaint(0,true)}).observe(svg,{attributes:true,attributeFilter:['viewBox','class','style']});
+ if(window.ResizeObserver)new ResizeObserver(()=>{rtsK=0;rtsPaint(0,true)}).observe(svg);
+ // 판은 손가락을 그대로 지도로 보냄: 지도를 누른 자리 가까이에 실시간 열차가 있으면 그 열차를 누른 걸로
+ svg.addEventListener('click',e=>{if(drag||!RTS.size||!window.rtTap)return;const m=svg.getScreenCTM();if(!m)return;const pt=new DOMPoint(e.clientX,e.clientY).matrixTransform(m.inverse());
+  let best=null,bd=(window.TRH||18)*(window.TSV||.5)*1.15;for(const T of RTS.values()){if(!T.vis)continue;const d=Math.hypot(T.X-pt.x,T.Y-pt.y);if(d<bd){bd=d;best=T}}
+  if(best){e.stopImmediatePropagation();e.preventDefault();rtTap({_x:best.x,_k:best.k,_s:best.s})}},true);
+ return rtov}
+// 열차 조각 하나: 작은 SVG 안에 지도 열차와 같은 3칸 열차 + 가운데칸 지붕의 빨간 불(실시간 표시). 급행 꼬리표는 돌지 않게 따로
+function rtsMk(T){const d=document.createElement('div'),x=T.x,NS='http://www.w3.org/2000/svg',l=L[T.k];d.className='rtd';
+ const sv=document.createElementNS(NS,'svg');sv.setAttribute('viewBox','-30 -15 60 30');d.appendChild(sv);const rt=mk('g',{class:'trn rtt'},sv);
+ if(window.TRN)TRN(rt,l.c);else mk('rect',{class:'td',x:-6.5,y:-3.6,width:13,height:7.2,rx:3.6,fill:l.c},rt);
+ // 지붕 집전기 자리의 빨간 점 = 실시간 위치 (앱 아이콘의 빨간 점처럼)
+ mk('circle',{class:'rlv',cx:window.TRP||0,cy:0,r:1.4},rt);
+ // 옆면·그림자는 화면 아래쪽으로 비킨 따로 된 조각에 (열차와 같은 각도로 돎)
+ const ev=document.createElementNS(NS,'svg');ev.setAttribute('viewBox','-30 -15 60 30');d.insertBefore(ev,sv);const eg=mk('g',{class:'trn rtt'},ev);if(rt._e){rt._e.removeAttribute('transform');eg.appendChild(rt._e)}d._ev=ev;
+ // 급행 꼬리표는 돌지 않게 따로
+ const bx=document.createElementNS(NS,'svg');bx.setAttribute('viewBox','-30 -15 60 30');d.appendChild(bx);const g=mk('g',{class:'trn rtt'},bx);
+ if(x.directAt=='1'||x.directAt=='7'){rt.classList.add('ex');g.classList.add('ex');window.EXB?EXB(g):mk('text',{class:'exl',y:2.2},g).textContent='급'}
+ d._sv=sv;d._bx=bx;d._k=-1;rtsOv().appendChild(d);rtpEl.set(T.key,d);return d}
+// 지도 좌표 → 화면(px) 좌표
+function rtsMap(){const W=svg.clientWidth,H=svg.clientHeight,v=svg.viewBox.baseVal,s=Math.min(W/v.width,H/v.height);return {W,H,s,tx:(W-v.width*s)/2-v.x*s,ty:(H-v.height*s)/2-v.y*s}}
+// 열차 자리와 방향 (진행 방향 오른쪽으로 살짝 비켜서, 상·하행이 겹치지 않게)
+function rtsXY(T,R,tau){const p=rtsPos(R,tau),o=(window.TSV||.5)*((window.TRW||4.5)+1.2);return {x:p.x-Math.sin(p.a)*o,y:p.y+Math.cos(p.a)*o,a:p.a,s:p.s}}
+// 1초마다 열차 조각마다 '지금 자리 → 1.2초 뒤 자리'로 미끄러지는 움직임을 맡김. 움직임은 화면 합성 단계가 알아서 매 프레임 그려서
+// 자바스크립트는 1초에 한 번만 일함 (매 프레임 열차를 옮기면 폰이 힘들어함). 다음 움직임은 지금 보이는 자리에서 이어 붙여서 끊기거나 튀지 않음
+const RLA=1200;
+function rtsPaint(dt,force){const M=rtsMap(),on=RTS.size&&rtpBase()&&svg.classList.contains('z')&&!svg.classList.contains('notr');
+ if(rtov)rtov.style.display=on?'':'none';const now=Date.now();
+ for(const T of RTS.values())if(dt>0)rtsStep(T,dt,now);
+ if(!on||!M.W||!M.H)return;rtsOv();
+ const m=80,x0=vb.x-m,y0=vb.y-m,x1=vb.x+vb.w+m,y1=vb.y+vb.h+m,ts=window.TSV||.5,k=M.s*ts,kk=Math.round(k*100)/100,cl=RCL.filter(c=>svg.classList.contains(c)).join(' ');
+ if(kk!==rtsK||cl!==rtsCl){rtsK=kk;rtsCl=cl;force=true}
+ const pn=performance.now(),calm=rtsRM.matches;
+ for(const T of RTS.values()){const q=rtsXY(T,T.R,T.tau),vis=q.x>=x0&&q.x<=x1&&q.y>=y0&&q.y<=y1;T.s=q.s;T.X=q.x;T.Y=q.y;T.vis=vis;let d=rtpEl.get(T.key);
+  if(!vis){if(d&&d.style.display!='none'){d.style.display='none';if(d._an){d._an.cancel();d._ar.cancel();d._ae.cancel();d._an=null}d._f=null}continue}
+  if(!d)d=rtsMk(T);else if(d.style.display)d.style.display='';
+  if(d._k!==rtsK){d._k=rtsK;const w=60*kk,h=30*kk,dz=(window.TRD||0)*kk;for(const e of [d._ev,d._sv,d._bx])if(e)Object.assign(e.style,{left:-w/2+'px',top:(e===d._ev?dz:0)-h/2+'px',width:w+'px',height:h+'px'})}
+  if(d._cl!==rtsCl){d._cl=rtsCl;for(const e of [d._ev,d._sv,d._bx])e.setAttribute('class',rtsCl)}
+  // 1.2초 뒤 자리: 같은 규칙으로 미리 움직여 봄
+  const F={...T};rtsStep(F,RLA/1000,now+RLA);const f=rtsXY(F,F.R,F.tau);
+  const A=d._f&&!force?(()=>{const g=d._f,u=Math.min(1,Math.max(0,(pn-g.t)/RLA));return {x:g.x0+(g.x1-g.x0)*u,y:g.y0+(g.y1-g.y0)*u,a:g.a0+(g.a1-g.a0)*u}})():{x:M.tx+q.x*M.s,y:M.ty+q.y*M.s,a:q.a*57.2958};
+  const B={x:M.tx+f.x*M.s,y:M.ty+f.y*M.s,a:0};B.a=A.a+((f.a*57.2958-A.a)%360+540)%360-180; // 도는 쪽은 짧은 쪽으로
+  const tf=c=>`translate3d(${c.x.toFixed(2)}px,${c.y.toFixed(2)}px,0)`,rf=c=>`rotate(${c.a.toFixed(2)}deg)`;
+  if(d._an){d._an.cancel();d._ar.cancel();d._ae.cancel();d._an=null}
+  if(calm||!d.animate){d.style.transform=tf(B);d._sv.style.transform=d._ev.style.transform=rf(B)}
+  else{d.style.transform=tf(A);d._sv.style.transform=d._ev.style.transform=rf(A);const o={duration:RLA,easing:'linear',fill:'forwards'},K=[{transform:rf(A)},{transform:rf(B)}];d._an=d.animate([{transform:tf(A)},{transform:tf(B)}],o);d._ar=d._sv.animate(K,o);d._ae=d._ev.animate(K,o)}
+  d._f={t:pn,x0:A.x,y0:A.y,a0:A.a,x1:B.x,y1:B.y,a1:B.a}}}
+// 1초마다: 열차 위치를 셈하고 열차 조각마다 다음 1.2초 움직임을 맡김. 그 사이에는 자바스크립트가 쉼 (화면 합성 단계가 알아서 움직임)
+function rtsFrame(){rtsRaf=0;if(!RTS.size||!rtpBase()){rtsPaint(0);return}const pn=performance.now(),dt=Math.min(3,(pn-(rtsT||pn))/1000);rtsT=pn;rtsW=pn;rtsPaint(dt);
+ rtsRaf=setTimeout(rtsFrame,1000)}
+// 받은 실시간 위치를 열차별로 정리 (tick이 0.5초마다·지도를 옮길 때 부름)
+function rtpDrawAll(S,x0,y0,x1,y1){const seen=new Set();
+ if(S)for(const k of S){const d=RTPD[k].d;rtpRows(k).forEach(x=>{const key=k+'|'+x.trainNo+'|'+x.updnLine;if(seen.has(key))return;
+  const sig=[x.statnNm,x.trainSttus,x.recptnDt,x.statnTnm].join('|');let T=RTS.get(key);
+  if(!T||T.sig!==sig){const N=rtsSync(T,k,x,d.rcv-(+x._age||0)*1000);if(!N)return;Object.assign(N,{sig,key,k,X:T?T.X:null,Y:T?T.Y:null,vis:T?T.vis:false,s:T?T.s:null});RTS.set(key,T=N)}
+  T.x=x;seen.add(key)})}
+ for(const key of [...RTS.keys()])if(!seen.has(key))RTS.delete(key);
+ for(const [key,el] of rtpEl)if(!RTS.has(key)){el.remove();rtpEl.delete(key)}
+ if(RTS.size&&!rtsRaf)rtsRaf=setTimeout(rtsFrame,0)}
+// ===== 하차 알림을 휴대폰 알림으로 =====
+// 하차역을 정하면: 처음 한 번 알림 허락을 묻고 → 바로 '하차 알림을 켰어요' → 내리기 전 역을 떠날 때 '다음 역은 ○○' → 도착하면 '○○ 도착'.
+// 화면이 꺼져 있거나 다른 앱을 보고 있어도 오게, 그 시각에 우리 서버가 휴대폰으로 보내 줌(웹 푸시).
+// 서버 알림을 못 받는 폰이면, 이 페이지가 열려 있는 동안 직접 띄움
+(()=>{
+ let RID=null;try{RID=localStorage.getItem('rideId')}catch(e){}
+ const at=m=>Date.now()+(m-nowM())*60000;
+ // 받침이 있으면 '이에요', 없으면 '예요' (강남이에요 · 청량리예요)
+ const ieyo=w=>{const c=String(w).charCodeAt(String(w).length-1)-0xAC00;return w+(c>=0&&c<11172&&c%28==0?'예요':'이에요')};
+ const u8=s=>{s=String(s);const b=atob((s+'='.repeat((4-s.length%4)%4)).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(b,c=>c.charCodeAt(0))};
+ const reg=async()=>{if(!('serviceWorker' in navigator))return null;try{return await Promise.race([navigator.serviceWorker.ready,new Promise(r=>setTimeout(()=>r(null),4000))])}catch(e){return null}};
+ // 이 폰의 알림 받을 주소 (서버 키가 바뀌었으면 새로)
+ async function subOf(r){if(!r||!r.pushManager)return null;try{const j=await(await fetch('api/push/key',{cache:'no-store'})).json();if(!j||!j.key)return null;const k=u8(j.key);
+  let s=await r.pushManager.getSubscription();const o=s&&s.options&&s.options.applicationServerKey;if(s&&o&&new Uint8Array(o).join()!==k.join()){await s.unsubscribe();s=null}
+  return s||await r.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:k})}catch(e){return null}}
+ window.RPUSH={reg,subOf}; // 길 안내도 같이 씀
+ const local=[];const clearLocal=()=>local.splice(0).forEach(clearTimeout);
+ const show=(r,e)=>{try{if(r&&window.Notification&&Notification.permission=='granted')r.showNotification(e.title,{body:e.body,tag:'ride',renotify:true,requireInteraction:!!e.sticky,icon:'icon-192.png',badge:'icon-192.png',vibrate:e.vib||[200,100,200]})}catch(x){}};
+ // 보낼 알림들: 지금 / 내리기 전 역을 떠날 때 / 도착할 때 (시각은 열차 시간표 기준)
+ function events(){const R=RIDE;if(!R)return null;const r=RUNS[R.ri],to=R.to,nm=r.path[to],d0=r.dep[R.j],arr=d0+r.cum[to],warn=d0+r.cum[to-1]+r.dw,q=rpos(r,R.j).q,left=Math.max(1,Math.round(arr-nowM()));
+  const ev=[{at:Date.now(),title:'🔔 하차 알림을 켰어요',body:`${nm}에서 내려요 · ${to-q}정거장 · 약 ${left}분 뒤 (${hm(arr)} 도착)`}];
+  if(at(warn)>Date.now()+5000)ev.push({at:at(warn),title:`다음 역은 ${ieyo(nm)}`,body:'내릴 준비하세요',vib:[300,120,300,120,300],sticky:1});
+  ev.push({at:at(arr),title:`${nm} 도착`,body:'여기서 내리세요',vib:[400,150,400,150,400],sticky:1});
+  return ev}
+ const post=(o,keep)=>fetch('api/ride',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o),keepalive:!!keep});
+ function cancel(id){if(id)post({id,cancel:1},true).catch(()=>{})}
+ async function start(){const ev=events();if(!ev)return;const old=RID,id=Math.random().toString(36).slice(2,10)+Date.now().toString(36);RID=id;try{localStorage.setItem('rideId',id)}catch(e){}
+  cancel(old);clearLocal();
+  // 알림 허락은 하차역을 누른 그 순간에 물어야 함 (그래서 await 앞에서)
+  let perm='denied';try{perm=!window.Notification?'denied':Notification.permission=='default'?await Notification.requestPermission():Notification.permission}catch(e){}
+  if(perm!='granted'){toast('알림을 허용하면 화면이 꺼져 있어도 내릴 역을 알려 드려요',4200);return}
+  const r=await reg(),s=await subOf(r);let ok=false;
+  if(s&&RID==id){try{const j=await(await post({id,sub:s.toJSON(),ev})).json();ok=!!(j&&j.ok)}catch(e){}}
+  if(RID!=id)return;
+  // 서버 알림이 안 되면: 이 페이지가 열려 있는 동안 직접
+  if(!ok){show(r,ev[0]);ev.slice(1).forEach(e=>local.push(setTimeout(()=>{if(RID==id)show(r,e)},Math.max(0,e.at-Date.now()))))}}
+ const rs=window.rideStart,rp=window.rideStop;
+ if(typeof rs=='function')window.rideStart=function(){const b=RIDE;const v=rs.apply(this,arguments);if(RIDE&&RIDE!==b)start();return v};
+ if(typeof rp=='function')window.rideStop=function(){cancel(RID);RID=null;clearLocal();try{localStorage.removeItem('rideId')}catch(e){}return rp.apply(this,arguments)};
+})();
+// ===== 길 안내 (네이버지도처럼) =====
+// 길찾기 결과 아래 '안내 시작' → 출발역에 곧 들어오는 실시간 열차 중 탈 열차 고르기 → 서버가 그 열차를 열차 번호로 따라가며
+// 내리기 전 역을 떠날 때 · 내릴 역(갈아탈 역)에 닿을 때 휴대폰 알림. 갈아타는 역에서는 갈아탈 열차도 서버가 실시간으로 골라 줌.
+// 아래쪽 안내 바에 지금 어디쯤인지(탄 열차의 실시간 위치) 계속 보여 줌. 실시간이 안 잡히면 시간표 시각대로
+(()=>{
+ const css=document.createElement('style');css.textContent=`
+#gbar{position:fixed;left:10px;right:72px;bottom:calc(58px + env(safe-area-inset-bottom,0px) + 10px);z-index:4;display:flex;align-items:center;gap:10px;padding:9px 8px 9px 12px;border-radius:14px;background:var(--paper);color:var(--ink);box-shadow:0 6px 22px rgba(0,0,0,.18),0 0 0 1px var(--hair);font-size:13px;line-height:1.35;animation:u2in .38s cubic-bezier(.2,.9,.25,1)}
+#gbar[hidden]{display:none}
+#gbar .gl{flex:none;min-width:24px;height:24px;padding:0 5px;border-radius:12px;display:grid;place-items:center;color:#fff;font-weight:800;font-size:12px}
+#gbar .gt{display:block;flex:1;min-width:0}
+#gbar .gt b{display:block;font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#gbar .gt small{display:block;margin-top:1px;color:var(--ink2);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#gbar .gx{flex:none;border:0;background:var(--fill);color:var(--ink2);border-radius:10px;height:30px;padding:0 10px;font:inherit;font-size:12px;font-weight:600}
+#gbar .gp{display:flex;gap:3px;margin-top:6px}#gbar .gp i{flex:1;height:3px;border-radius:2px;background:var(--fill)}#gbar .gp i.on{background:var(--c,#00A84D)}
+.rgo{display:flex;gap:8px;margin:10px 0 4px}.rgo button{flex:1;height:44px;border:0;border-radius:12px;font:inherit;font-size:15px;font-weight:700;background:var(--ink);color:var(--paper)}
+.rgo button.off{background:var(--fill);color:var(--ink)}
+.gpick{margin:10px 0;padding:12px;border-radius:14px;background:var(--fill)}
+.gpick h4{margin:0 0 8px;font-size:14px}.gpick p{margin:6px 0 0;font-size:12px;color:var(--ink2)}
+.gpick button.gi{display:flex;width:100%;align-items:center;gap:10px;margin-top:6px;padding:10px 12px;border:0;border-radius:12px;background:var(--paper);color:var(--ink);font:inherit;font-size:14px;text-align:left}
+.gpick button.gi b{flex:1;font-weight:700}.gpick button.gi em{font-style:normal;font-weight:700;color:var(--sig)}
+.gpick button.gs{margin-top:8px;border:0;background:none;color:var(--ink2);font:inherit;font-size:13px;text-decoration:underline}
+#rtov .rtd.me>svg:nth-child(2){filter:drop-shadow(0 0 3px #FF3B3B) drop-shadow(0 0 1px #FF3B3B)}`;document.head.appendChild(css);
+ const ld=k=>{try{return JSON.parse(localStorage.getItem(k)||'null')}catch(e){return null}},sv=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+ let GD=ld('guide'),GLAST=null,GST=null,gT=0;
+ const ep=m=>Date.now()+(m-nowM())*60000,lc=k=>L[k]?(L[k].bg||L[k].c):'#888',lab=k=>L[k]?String(L[k].s2||L[k].n.replace(/호선$/,'')):'';
+ const sidOf=k=>Object.keys(RTID).filter(id=>RTID[id]==k);
+ const rtOk=k=>RTON&&!!L[k]&&!L[k].boat&&sidOf(k).length>0&&LREG(k)=='수도권';
+ // 길찾기 결과를 붙잡아 둠
+ const lo=window.legsOf;if(typeof lo=='function')window.legsOf=function(R){const o=lo.apply(this,arguments);GLAST={a:RS.a,b:RS.b,lg:o};return o};
+ const rc=window.rcalc;if(typeof rc=='function')window.rcalc=function(){const v=rc.apply(this,arguments);try{inject()}catch(e){}return v};
+ // 시간표로 계산한 시각 (실시간이 안 잡힐 때 씀): 다리마다 내리기 전 역을 떠날 때(w), 닿을 때(a)
+ function ttOf(lg,first){let tc=nowM();const out=[];lg.forEach((x,i)=>{
+  if(x.t=='ride'){const n=x.st.length,n2=i==lg.findIndex(y=>y.t=='ride')&&first?{t:nowM()+first/60}:nextTrain(x.st[0],x.k,x.st[1],tc),dep=n2?n2.t:tc+3,arr=dep+x.m,seg=((RG[x.k]||{})[x.st[n-2]]||{})[x.st[n-1]]||2;
+   out.push({w:ep(arr-seg),a:ep(arr)});tc=arr}else if(x.t=='walk')tc+=x.m||5;else tc+=3});return out}
+ function legsFor(lg){const out=[];let walk=false;lg.forEach(x=>{if(x.t=='walk'){walk=true;return}if(x.t!='ride')return;out.push({k:x.k,line:L[x.k].n,sid:sidOf(x.k),st:x.st,rt:rtOk(x.k),walk});walk=false});return out}
+ // 길찾기 결과에 '안내 시작' 버튼
+ function inject(){const out=$('rres');if(!RTON||!out||!GLAST||GLAST.a!==RS.a||GLAST.b!==RS.b||out.querySelector('.rgo'))return;const lg=GLAST.lg;
+  if(!lg.some(x=>x.t=='ride')||lg.some(x=>x.t=='hride'||x.t=='hxf'))return;const sum=out.querySelector('.rsum');if(!sum)return;
+  const on=GD&&GD.a==RS.a&&GD.b==RS.b,d=document.createElement('div');d.className='rgo';
+  d.innerHTML=on?'<button type="button" class="off" data-g="stop">안내 끝내기</button>':'<button type="button" data-g="go">🧭 안내 시작</button>';sum.after(d);
+  d.onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.g=='stop'){stop();rcalc()}else choose()}}
+ // 탈 열차 고르기: 출발역에 곧 들어오는 실시간 열차 (가는 방면이 맞는 것만)
+ async function choose(){const lg=GLAST.lg,f=lg.find(x=>x.t=='ride'),out=$('rres');
+  // 알림 허락은 누른 그 순간에 물어야 함
+  try{if(window.Notification&&Notification.permission=='default')Notification.requestPermission()}catch(e){}
+  if(!rtOk(f.k))return start(null);
+  const box=document.createElement('div');box.className='gpick';box.innerHTML=`<h4>어느 열차를 타요?</h4><p>${esc(f.st[0])}역 ${esc(L[f.k].n)} ${esc(f.st[1])} 방면 · 실시간 도착정보를 불러오는 중…</p>`;
+  const old=out.querySelector('.gpick');if(old)old.remove();(out.querySelector('.rgo')||out.firstChild).after(box);
+  const t0=Date.now();rtGet(f.st[0],1);
+  for(let i=0;i<20;i++){const c=RTC[f.st[0]];if(c&&c.d&&c.d.rcv>=t0-500)break;await new Promise(r=>setTimeout(r,250))}
+  const d=RTC[f.st[0]]&&RTC[f.st[0]].d,el=d?(Date.now()-d.rcv)/1000:0;
+  const rows=(d&&d.ok?d.rows:[]).filter(x=>RTID[x.subwayId]==f.k&&x.arvlCd!='2').filter(x=>{const b=String(x.trainLineNm||'').split(/\s+-\s+/)[1]||'';return rtPN(b.replace(/방면$/,''))==f.st[1]})
+   .map(x=>({no:x.btrainNo,dest:rtPN(x.bstatnNm||''),sec:rtSec(x,(+x._age||0)+el),x})).filter(x=>x.no).sort((a,b)=>a.sec-b.sec).slice(0,4);
+  const ft=s=>s<=30?'곧 도착':s<90?'1분 뒤':Math.round(s/60)+'분 뒤';
+  box.innerHTML=`<h4>어느 열차를 타요?</h4>`+(rows.length?rows.map((r,i)=>`<button type="button" class="gi" data-i="${i}"><b>${esc(r.dest)}행 · ${esc(r.no)}열차</b><em>${ft(r.sec)}</em></button>`).join('')+`<p>탄 열차를 누르면 그 열차를 따라가며 알려 드려요.</p>`
+   :`<p>지금 ${esc(f.st[0])}역 실시간 도착정보가 없어요.</p>`)+`<button type="button" class="gs" data-i="-1">열차 안 고르고 시간표로 안내</button>`;
+  box.onclick=e=>{const b=e.target.closest('button');if(!b)return;const r=rows[+b.dataset.i];box.remove();start(r||null)}}
+ async function start(r){const lg=GLAST.lg,legs=legsFor(lg);if(!legs.length)return;if(GD)stop(true);
+  const id=Math.random().toString(36).slice(2,10)+Date.now().toString(36);
+  let sub=null;try{if(window.Notification&&Notification.permission=='granted'&&window.RPUSH){const s=await RPUSH.subOf(await RPUSH.reg());sub=s?s.toJSON():null}}catch(e){}
+  const body={id,sub,legs:legs.map(({line,sid,st,rt,walk})=>({line,sid,st,rt,walk})),train:r?r.no:null,dest:r?r.dest:'',tt:ttOf(lg,r?r.sec:0)};
+  let j=null;try{j=await(await fetch('api/guide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json()}catch(e){}
+  if(!j||!j.ok){toast('길 안내를 시작하지 못했어요. 잠시 뒤 다시 해 주세요',3500);return}
+  GD={id,a:RS.a,b:RS.b,legs:legs.map(l=>({k:l.k,st:l.st})),push:!!j.push};sv('guide',GD);GST=j;
+  toast(j.push?'🧭 길 안내를 시작했어요 · 화면이 꺼져 있어도 알림으로 알려 드려요':'🧭 길 안내를 시작했어요 · 알림을 허용하면 화면이 꺼져 있어도 알려 드려요',4200);
+  paint();poll();if(pv=='route')rcalc()}
+ function stop(quiet){if(!GD)return;fetch('api/guide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:GD.id,cancel:1}),keepalive:true}).catch(()=>{});
+  GD=null;GST=null;sv('guide',null);clearTimeout(gT);paint();if(!quiet)toast('길 안내를 끝냈어요')}
+ async function poll(){clearTimeout(gT);if(!GD)return;try{const j=await(await fetch('api/guide?id='+encodeURIComponent(GD.id),{cache:'no-store'})).json();
+   if(j&&j.ok)GST=j;else if(j&&j.reason=='none'){GST=GST&&GST.done?GST:null;if(!GST){GD=null;sv('guide',null)}}}catch(e){}
+  paint();if(GD)gT=setTimeout(poll,document.visibilityState=='hidden'?30000:8000)}
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState=='visible'&&GD)poll()});
+ // 아래쪽 안내 바
+ const bar=document.createElement('div');bar.id='gbar';bar.hidden=true;document.body.appendChild(bar);
+ bar.onclick=e=>{if(e.target.closest('.gx'))return stop();if(GD){RS.a=GD.a;RS.b=GD.b;ropen()}};
+ new MutationObserver(()=>paint()).observe(panel,{attributes:true,attributeFilter:['class']});
+ const SW={0:'진입',1:'도착',2:'출발',3:'전역 출발'};
+ function paint(){if(!GD||!GST){bar.hidden=true;return}bar.hidden=panel.classList.contains('open');const s=GST,lg=GD.legs[Math.min(s.li,GD.legs.length-1)]||{},k=lg.k;
+  let t='',sm='',PG='';
+  if(s.done){t=`<b>${esc(GD.b)} 도착</b>`;sm='길 안내를 마쳤어요';setTimeout(()=>{if(GST&&GST.done){GD=null;GST=null;sv('guide',null);paint()}},30000)}
+  else{const n=s.n||((lg.st||[]).length),left=s.at&&s.at.i>=0?n-1-s.at.i:null,end=s.li<s.legs-1?'환승':'하차';
+   if(s.mode=='tt')t=`<b>${esc(s.from)} → ${esc(s.to)}</b>`,sm=`시간표 기준으로 안내 중 · ${esc(s.to)} ${end}`;
+   else if(!s.train)t=`<b>${esc(s.from)}에서 갈아탈 열차 찾는 중</b>`,sm=`${esc(s.line)} ${esc((lg.st||[])[1]||'')} 방면`;
+   else if(!s.at||s.at.i<0)t=`<b>${esc(s.train)}열차 기다리는 중</b>`,sm=`${esc(s.dest?s.dest+'행 · ':'')}${s.at?'지금 '+esc(s.at.name)+' '+(SW[s.at.s]||''):esc(s.from)+'역에서 타요'}`;
+   else t=`<b>지금 ${esc(s.at.name)} ${SW[s.at.s]||''}</b>`,sm=left>0?`${esc(s.to)}까지 ${left}역 · ${end} · ${esc(s.train)}열차`:`${esc(s.to)} 곧 도착 · ${end==='환승'?'갈아탈 준비하세요':'내릴 준비하세요'}`;
+   if(s.at&&s.at.i>=0&&n>1)PG=`<span class="gp">${Array.from({length:n-1},(_,i)=>`<i class="${i<s.at.i||(i==s.at.i&&s.at.s=='2')?'on':''}"></i>`).join('')}</span>`}
+  bar.style.setProperty('--c',lc(k));
+  const h=`<span class="gl" style="background:${lc(k)}">${esc(lab(k))}</span><div class="gt">${t}<small>${sm}</small>${PG}</div><button type="button" class="gx">끝내기</button>`;if(bar._h!==h){bar._h=h;bar.innerHTML=h}
+  // 지도에서 탄 열차 표시
+  for(const [key,d] of rtpEl)d.classList.toggle('me',!!s.train&&key.split('|')[1]==s.train)}
+ if(GD)poll();
+})();
