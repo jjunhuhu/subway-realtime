@@ -9,11 +9,17 @@
 //  GET  /api/positions?line=7호선 → 그 노선 열차들이 지금 어느 역에 있는지 (노선마다 잠깐 저장해 두고 돌려씀)
 //  GET  /api/crowd?st=강남        → 그 역 근처의 실시간 혼잡 (서울시 실시간 도시데이터. 주요 장소 근처 역만, 장소마다 10분 저장)
 //  GET  /api/crowd?list=1        → 실시간 혼잡이 되는 역 목록
+//  GET  /api/push/key            → 휴대폰 알림(웹 푸시)을 받을 때 쓰는 이 서버의 공개 키
+//  POST /api/ride                → 하차 알림: 정해진 시각에 휴대폰 알림을 보내 달라고 맡김 ({id, sub, ev:[{at,title,body}]}, 끌 때는 {id, cancel:1})
+//  POST /api/guide               → 길 안내 시작 ({id, sub, legs, train, tt}) · 끝내기 ({id, cancel:1})
+//  GET  /api/guide?id=...        → 길 안내: 지금 어디쯤인지 (탄 열차의 실시간 위치)
 'use strict';
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const pwa = require('./pwa'); // 홈 화면에 추가했을 때 앱처럼 열리게 (앱 정보·아이콘)
+const push = require('./push'); // 휴대폰 알림(웹 푸시) 보내기
+const makeGuide = require('./guide'); // 길 안내: 탄 열차를 열차 번호로 따라가며 알림
 
 const ROOT = __dirname;
 loadEnv(path.join(ROOT, '.env'));
@@ -239,6 +245,34 @@ async function cityGet(area) {
   return r;
 }
 
+// ---------- 하차 알림: 정해진 시각에 휴대폰 알림 보내기 ----------
+// 하차역을 정하면 페이지가 '알림 켰어요(바로) · 다음 역에서 내려요(내리기 전 역을 떠날 때) · 도착'을 언제 보낼지 알려 줌.
+// 서버가 그 시각에 휴대폰으로 알림을 보내서, 화면이 꺼져 있거나 다른 앱을 보고 있어도 옴. 서버를 다시 켜면(새로 배포 등) 맡아 둔 알림은 사라짐
+// 서명 키는 비밀값(VAPID_SECRET, 없으면 실시간 인증키)에서 늘 같은 값으로 만들어서 서버를 다시 켜도 그대로
+const VAPID = push.vapid(process.env.VAPID_SECRET || KEY || POS_KEY || 'subway-realtime-local');
+const PUSH = { ok: 0, fail: 0, last: '' };
+const RIDES = new Map(); // id → { sub, timers }
+// 알림 서비스 주소만 받음 (https, 이름 있는 주소. 이 서버나 내부 주소로는 안 보냄)
+const pushHostOk = u => { try { const x = new URL(u); const h = x.hostname; return (x.protocol === 'https:' || (process.env.PUSH_TEST && x.protocol === 'http:')) && /\./.test(h) && !/^[\d.]+$|^\[|localhost|\.local$|\.internal$|onrender\.com$/i.test(h) || (process.env.PUSH_TEST && h === 'localhost'); } catch (e) { return false; } };
+function rideClear(id) { const r = RIDES.get(id); if (r) { r.timers.forEach(clearTimeout); RIDES.delete(id); } }
+async function pushOne(ride, e) {
+  const body = JSON.stringify({ title: String(e.title || '').slice(0, 80), body: String(e.body || '').slice(0, 160), tag: e.tag === 'guide' ? 'guide' : 'ride', sticky: !!e.sticky,
+    vib: Array.isArray(e.vib) ? e.vib.slice(0, 9).map(v => Math.max(0, Math.min(2000, +v || 0))) : undefined });
+  try {
+    const st = await push.send(ride.sub, body, VAPID, (process.env.RENDER_EXTERNAL_URL || 'https://subway-realtime.onrender.com').replace(/\/$/, ''));
+    if (st >= 200 && st < 300) PUSH.ok++;
+    else { PUSH.fail++; PUSH.last = String(st); if (st === 404 || st === 410) rideClear(ride.id); }
+  } catch (x) { PUSH.fail++; PUSH.last = String(x && x.message || x).slice(0, 80); }
+}
+// 길 안내: 열차 위치·도착정보는 위에서 노선·역마다 잠깐 저장해 둔 걸 같이 씀
+const REV = {}; for (const [pg, arr] of Object.entries(ALIAS)) for (const a of arr) REV[a] = pg; // 서울시 역 이름 → 페이지 역 이름
+const GUIDE = makeGuide({ getPos: line => getOne('pos', line), getArr: st => arrivals(st).then(r => (r.err ? r : { rows: outRows(r.rows) })), pushTo: (G, e) => pushOne({ id: 'g:' + G.id, sub: G.sub }, e), REV });
+function readBody(req, max) {
+  return new Promise((ok, no) => { let n = 0; const a = [];
+    req.on('data', c => { n += c.length; if (n > max) { no(new Error('big')); req.destroy(); } else a.push(c); });
+    req.on('end', () => ok(Buffer.concat(a).toString('utf8'))); req.on('error', no); });
+}
+
 // ---------- 서버 ----------
 const send = (res, code, body, type = 'application/json; charset=utf-8') => {
   res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
@@ -260,7 +294,7 @@ http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && p === '/api/arrivals') {
-      if (u.searchParams.has('ping')) { today(); return send(res, 200, { rt: true, key: !!KEY, city: !!CITY_KEY, today: { day: usage.day, n: usage.n, off: Object.keys(usage.off) } }); }
+      if (u.searchParams.has('ping')) { today(); return send(res, 200, { rt: true, key: !!KEY, city: !!CITY_KEY, push: { rides: RIDES.size, guides: GUIDE.GUIDES.size, ...PUSH }, today: { day: usage.day, n: usage.n, off: Object.keys(usage.off) } }); }
       const st = (u.searchParams.get('st') || '').trim().slice(0, 30);
       if (!st) return send(res, 400, { ok: false, reason: 'st' });
       if (!KEY) return send(res, 200, { ok: false, reason: 'nokey' });
@@ -287,6 +321,42 @@ http.createServer(async (req, res) => {
       if (r.err) return send(res, 200, { ok: false, reason: r.err, msg: r.msg });
       const { at, ...o } = r;
       return send(res, 200, { ok: true, st, area, stns: CITY.areas[area] || [st], own: CITY_OWN[area] || [st], age: Math.round((Date.now() - at) / 1000), ...o });
+    }
+
+    if (req.method === 'GET' && p === '/api/push/key') return send(res, 200, { key: push.b64u(VAPID.pub) });
+
+    if (req.method === 'POST' && p === '/api/ride') {
+      let j; try { j = JSON.parse(await readBody(req, 8192)); } catch (e) { return send(res, 400, { ok: false, reason: 'body' }); }
+      const id = String(j && j.id || '');
+      if (!/^[a-z0-9]{6,64}$/i.test(id)) return send(res, 400, { ok: false, reason: 'id' });
+      rideClear(id);
+      if (j.cancel) return send(res, 200, { ok: true });
+      const s = j.sub || {}, k = s.keys || {};
+      if (!pushHostOk(s.endpoint) || !k.p256dh || !k.auth || String(s.endpoint).length > 1000) return send(res, 200, { ok: false, reason: 'sub' });
+      if (RIDES.size >= 300) return send(res, 200, { ok: false, reason: 'busy' });
+      const now = Date.now(), ev = (Array.isArray(j.ev) ? j.ev : []).slice(0, 4).filter(e => e && e.title && +e.at > now - 60e3 && +e.at < now + 4 * 3600e3);
+      if (!ev.length) return send(res, 200, { ok: false, reason: 'ev' });
+      const ride = { id, sub: { endpoint: String(s.endpoint), keys: { p256dh: String(k.p256dh), auth: String(k.auth) } }, timers: [] };
+      RIDES.set(id, ride);
+      let last = 0;
+      for (const e of ev) { const w = Math.max(0, +e.at - now); last = Math.max(last, w); ride.timers.push(setTimeout(() => pushOne(ride, e), w)); }
+      ride.timers.push(setTimeout(() => RIDES.delete(id), last + 60e3));
+      return send(res, 200, { ok: true, n: ev.length });
+    }
+
+    if (p === '/api/guide') {
+      if (req.method === 'GET') { const st = GUIDE.status(String(u.searchParams.get('id') || '')); return send(res, 200, st ? { ok: true, ...st } : { ok: false, reason: 'none' }); }
+      if (req.method !== 'POST') return send(res, 405, { ok: false });
+      let j; try { j = JSON.parse(await readBody(req, 16384)); } catch (e) { return send(res, 400, { ok: false, reason: 'body' }); }
+      const id = String(j && j.id || '');
+      if (!/^[a-z0-9]{6,64}$/i.test(id)) return send(res, 400, { ok: false, reason: 'id' });
+      GUIDE.stop(id);
+      if (j.cancel) return send(res, 200, { ok: true });
+      if (GUIDE.GUIDES.size >= 200) return send(res, 200, { ok: false, reason: 'busy' });
+      const s = j.sub || null, k = s && s.keys || {};
+      const sub = s && pushHostOk(s.endpoint) && k.p256dh && k.auth && String(s.endpoint).length <= 1000 ? { endpoint: String(s.endpoint), keys: { p256dh: String(k.p256dh), auth: String(k.auth) } } : null;
+      const G = GUIDE.start({ id, sub, legs: j.legs, train: j.train, dest: j.dest, tt: j.tt });
+      return send(res, 200, G ? { ok: true, push: !!sub, ...GUIDE.status(id) } : { ok: false, reason: 'legs' });
     }
 
     if ((req.method === 'GET' || req.method === 'HEAD') && pwa(p, res)) return;
