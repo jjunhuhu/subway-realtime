@@ -17,7 +17,7 @@ function rtPwa(){try{const add=(t,a)=>{const e=document.createElement(t);for(con
  if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})}catch(e){}}
 function rtGet(n,ttl){if(!RTON||!ST[n]||SREG(n)!='수도권'||ST[n].every(k=>L[k].boat||!Object.values(RTID).includes(+k)))return null;
  const c=RTC[n]=RTC[n]||{f:0,busy:false,d:null};
- if(!c.busy&&Date.now()-c.f>(ttl||20000)&&document.visibilityState!='hidden'){c.busy=true;
+ if(!c.busy&&Date.now()-c.f>(ttl||15000)&&document.visibilityState!='hidden'){c.busy=true;
   fetch('api/arrivals?st='+encodeURIComponent(n),{cache:'no-store'}).then(r=>r.json()).then(j=>{j.rcv=Date.now();c.d=j}).catch(()=>{c.d={ok:false,reason:'net',rcv:Date.now()}}).finally(()=>{c.busy=false;c.f=Date.now();if(cur==n)render()})}
  return c.d&&Date.now()-c.d.rcv<120000?c.d:null}
 // 한 열차가 이 역까지 몇 초 남았는지 (정렬·표시용)
@@ -51,8 +51,8 @@ function rtNote(n,Gs){const d=RTON&&RTC[n]&&RTC[n].d,any=Gs.some(g=>g.rt||g.end)
  const why=d&&!d.ok?({limit:'오늘 실시간 조회 한도를 다 써서',key:'실시간 인증키가 맞지 않아서',net:'실시간 서버에 연결되지 않아서',api:'서울시 실시간 정보를 받지 못해서'})[d.reason]:'';
  return `<p class="note">※ ${why?why+' ':''}실제 실시간 위치가 아니라, 노선별 실제 운행 계통(행선지)·배차 간격·첫차/막차를 본떠 계산한 도착 정보입니다.</p>`}
 // ===== 실시간 열차 위치: 확대해 있을 때 화면에 보이는 노선의 열차를 진짜 위치로 그림 =====
-// 노선 하나만 볼 때: 그 노선을 30초마다. 전체 보기: 화면 가운데에서 가까운 노선 4개까지를 1분마다 (하루 조회 한도 아끼기)
-const RTPMAX=4,RTPD={},rtpEl=new Map();let RTPV=[],RTPVk='';
+// 노선 하나만 볼 때: 그 노선을 15초마다. 전체 보기: 화면에 보이는 노선 12개까지를 20초마다 (위치 키는 갤러리 등록으로 조회 한도가 풀림)
+const RTPMAX=12,RTPD={},rtpEl=new Map();let RTPV=[],RTPVk='';
 const rtpCov=k=>!!k&&!!L[k]&&Object.values(RTID).includes(+k)&&!L[k].boat&&LREG(k)=='수도권';
 function rtpBase(){return RTON&&!hmode&&tOn&&svg.classList.contains('z')&&document.visibilityState!='hidden'&&!FOL&&!RIDE}
 // 화면(x0~x1, y0~y1)을 지나가는 노선. 가운데에서 가까운 순서로 RTPMAX개까지
@@ -65,7 +65,7 @@ function rtpVis(x0,y0,x1,y1){const key=[x0,y0,x1,y1].map(v=>Math.round(v/15)).jo
    const dx=q[0]-p[0],dy=q[1]-p[1],t=Math.max(0,Math.min(1,((cx-p[0])*dx+(cy-p[1])*dy)/((dx*dx+dy*dy)||1))),d=Math.hypot(p[0]+dx*t-cx,p[1]+dy*t-cy);if(d<best)best=d}}
   if(best<Infinity)out.push([k,best])}
  return RTPV=out.sort((a,b)=>a[1]-b[1]).slice(0,RTPMAX).map(a=>a[0])}
-const rtpIv=()=>flt?30000:60000,rtpFresh=()=>flt?90000:150000;
+const rtpIv=()=>flt?15000:20000,rtpFresh=()=>flt?60000:90000;
 setInterval(()=>{if(!rtpBase())return;RTPV.forEach(k=>{const c=RTPD[k]=RTPD[k]||{f:0,busy:false,d:null};if(c.busy||Date.now()-c.f<rtpIv())return;c.busy=true;
  fetch('api/positions?line='+encodeURIComponent(L[k].n),{cache:'no-store'}).then(r=>r.json()).then(j=>{j.rcv=Date.now();c.d=j}).catch(()=>{}).finally(()=>{c.busy=false;c.f=Date.now();window.TQ&&TQ()})})},1000);
 const rtpRows=k=>(RTPD[k].d.rows||[]).filter(x=>RTID[x.subwayId]==k&&(+x._age||0)<590);
@@ -113,3 +113,22 @@ function rtpLeg(){const e=$('rtleg');if(!e)return;const on=rtpBase();let t='';
  // 혼잡도 안내(왼쪽 위)가 떠 있으면 겹치지 않게 그 아래로
  if(t){const cr=$('crleg'),y=cr&&!cr.hidden?cr.offsetTop+cr.offsetHeight+6:10;if(e._y!==y){e._y=y;e.style.top=y+'px'}}}
 function rtTap(el){const x=el._x||{},k=el._k,st={0:'진입',1:'도착',2:'출발',3:'전역 출발'}[x.trainSttus]||'';toast(`${L[k]?L[k].n:''} ${rtPN(x.statnTnm)}행 · ${x.trainNo}열차 · 지금 ${rtPN(x.statnNm)} ${st}`,3500);if(el._s)open(el._s)}
+// ===== 실시간 혼잡: 서울시 실시간 도시데이터 (주요 장소 근처 역만. 서버가 장소마다 10분 저장) =====
+// 그 근처 역들의 최근 30분 지하철 승차 인원으로, 통계·시간대로 어림한 승강장 혼잡도를 바로잡음. 나머지 역은 어림값 그대로
+window.CRCOV=null;const CRD={};
+(async()=>{try{const r=await fetch('api/crowd?list=1',{cache:'no-store'});if(!r.ok)return;const j=await r.json();if(j&&j.ok&&j.key&&Array.isArray(j.st))window.CRCOV=new Set(j.st)}catch(e){}})();
+// 이 역 실시간 혼잡을 (5분에 한 번까지) 서버에 물어봄. 같은 장소를 대표로 쓰는 역들도 같이 채움
+function crWant(n){if(!window.CRCOV||!CRCOV.has(n)||document.visibilityState=='hidden')return;const c=CRD[n]=CRD[n]||{f:0,busy:false,d:null};if(c.busy||Date.now()-c.f<300000)return;c.busy=true;
+ fetch('api/crowd?st='+encodeURIComponent(n),{cache:'no-store'}).then(r=>r.json()).then(j=>{j.rcv=Date.now()-(+j.age||0)*1000;c.d=j;if(j.ok)(j.own||[]).forEach(s=>{if(s==n)return;const o=CRD[s]=CRD[s]||{f:0,busy:false,d:null};if(!o.busy){o.d=j;o.f=Date.now()}})})
+  .catch(()=>{}).finally(()=>{c.busy=false;c.f=Date.now();if(cur==n&&panel.classList.contains('open'))render();if(window.CROWD&&window.crowdPaint)crowdPaint()})}
+// 혼잡도 지도: 화면 가운데에서 가까운 실시간 역부터 한 번에 4곳까지
+function crView(){if(!window.CRCOV||!window.CROWD)return;const cx=vb.x+vb.w/2,cy=vb.y+vb.h/2;
+ [...CRCOV].filter(n=>P[n]&&P[n][0]>vb.x&&P[n][0]<vb.x+vb.w&&P[n][1]>vb.y&&P[n][1]<vb.y+vb.h).sort((a,b)=>Math.hypot(P[a][0]-cx,P[a][1]-cy)-Math.hypot(P[b][0]-cx,P[b][1]-cy)).slice(0,4).forEach(crWant)}
+setInterval(crView,20000);
+// 실시간 값으로 바로잡는 비율: (이 역 몫의 분당 승차) ÷ (어림 모형의 분당 승차). 0.3~3.5배 안에서만
+window.CRLIVE=(n,base)=>{const c=CRD[n],d=c&&c.d;if(!d||!d.ok||!d.sub||!d.sub.on30||Date.now()-d.rcv>1500000)return null;
+ const sd=s=>window.stDay?stDay(s):1,ws=(d.stns||[n]).filter(s=>ST[s]),tot=ws.reduce((a,s)=>a+sd(s),0)||1,share=ws.includes(n)?sd(n)/tot:1/Math.max(1,ws.length);
+ const rate=(d.sub.on30[0]+d.sub.on30[1])/2/30*share;if(!(base>.3))return null;return {r:Math.max(.3,Math.min(3.5,rate/base)),rate,d}};
+// 역 정보 판 혼잡 줄 아래 설명 (실시간일 때)
+window.crNote=lv=>{const d=lv.d,t=/\d{1,2}:\d{2}/.exec(d.ptime||'');const a=d.sub.on30,f=v=>Math.round(v).toLocaleString();
+ return `<small><b class="crlv">실시간</b> 서울시 실시간 도시데이터로 바로잡은 값이에요${t?` (${t[0]} 기준)`:''}. 최근 30분 동안 ${rte(d.area)} 근처 역${(d.stns||[]).length>1?` ${d.stns.length}곳`:''}에서 ${f(a[0])}~${f(a[1])}명이 탔고, 주변 인구는 '${rte(d.lvl||'정보 없음')}'이에요.</small>`};

@@ -1,8 +1,18 @@
 {
  "base": "5af2c9bb5cb4e58738f0f595423d2931a0ae68f0",
- "result": "644f832d57e6b8f13e9c86543f9490f928f59582",
- "parts": [
-  "page-patch-1.json",
-  "page-patch-2.json"
+ "steps": [
+  {
+   "parts": [
+    "page-patch-1.json",
+    "page-patch-2.json"
+   ],
+   "result": "644f832d57e6b8f13e9c86543f9490f928f59582"
+  },
+  {
+   "parts": [
+    "page-patch-3.json"
+   ],
+   "result": "dff7350c57544d68d46461983c4e9af6c8dc0201"
+  }
  ]
 }
