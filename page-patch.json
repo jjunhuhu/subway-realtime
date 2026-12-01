@@ -13,6 +13,12 @@
     "page-patch-3.json"
    ],
    "result": "dff7350c57544d68d46461983c4e9af6c8dc0201"
+  },
+  {
+   "parts": [
+    "page-patch-4.json"
+   ],
+   "result": "f6bafe4bccd7a1c0aeba25d490c44775b03055ad"
   }
  ]
 }
