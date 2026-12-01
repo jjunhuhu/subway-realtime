@@ -11,7 +11,7 @@
 //  GET  /api/crowd?list=1        → 실시간 혼잡이 되는 역 목록
 //  GET  /api/push/key            → 휴대폰 알림(웹 푸시)을 받을 때 쓰는 이 서버의 공개 키
 //  POST /api/ride                → 하차 알림: 정해진 시각에 휴대폰 알림을 보내 달라고 맡김 ({id, sub, ev:[{at,title,body}]}, 끌 때는 {id, cancel:1})
-//  POST /api/guide               → 길 안내 시작 ({id, sub, legs, train, tt}) · 끝내기 ({id, cancel:1})
+//  POST /api/guide               → 길 안내 시작 ({id, sub, legs, train, tt, K}) · 끝내기 ({id, cancel:1}) · 몇 정거장 전 바꾸기 ({id, set:1, K})
 //  GET  /api/guide?id=...        → 길 안내: 지금 어디쯤인지 (탄 열차의 실시간 위치)
 'use strict';
 const http = require('http');
@@ -350,12 +350,13 @@ http.createServer(async (req, res) => {
       let j; try { j = JSON.parse(await readBody(req, 16384)); } catch (e) { return send(res, 400, { ok: false, reason: 'body' }); }
       const id = String(j && j.id || '');
       if (!/^[a-z0-9]{6,64}$/i.test(id)) return send(res, 400, { ok: false, reason: 'id' });
+      if (j.set) { const G = GUIDE.setK(id, j.K); return send(res, 200, G ? { ok: true, ...GUIDE.status(id) } : { ok: false, reason: 'none' }); }
       GUIDE.stop(id);
       if (j.cancel) return send(res, 200, { ok: true });
       if (GUIDE.GUIDES.size >= 200) return send(res, 200, { ok: false, reason: 'busy' });
       const s = j.sub || null, k = s && s.keys || {};
       const sub = s && pushHostOk(s.endpoint) && k.p256dh && k.auth && String(s.endpoint).length <= 1000 ? { endpoint: String(s.endpoint), keys: { p256dh: String(k.p256dh), auth: String(k.auth) } } : null;
-      const G = GUIDE.start({ id, sub, legs: j.legs, train: j.train, dest: j.dest, tt: j.tt });
+      const G = GUIDE.start({ id, sub, legs: j.legs, train: j.train, dest: j.dest, tt: j.tt, K: j.K });
       return send(res, 200, G ? { ok: true, push: !!sub, ...GUIDE.status(id) } : { ok: false, reason: 'legs' });
     }
 
