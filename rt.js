@@ -255,6 +255,45 @@ function rtpDrawAll(S,x0,y0,x1,y1){const seen=new Set();
 // 하차역을 정하면: 처음 한 번 알림 허락을 묻고 → 바로 '하차 알림을 켰어요' → 내리기 전 역을 떠날 때 '다음 역은 ○○' → 도착하면 '○○ 도착'.
 // 화면이 꺼져 있거나 다른 앱을 보고 있어도 오게, 그 시각에 우리 서버가 휴대폰으로 보내 줌(웹 푸시).
 // 서버 알림을 못 받는 폰이면, 이 페이지가 열려 있는 동안 직접 띄움
+// ----- 몇 정거장 전에 알려 줄지 (1~3정거장 전). 하차 알림·길 안내가 같이 씀 -----
+// 고른 정거장 전에 한 번 → 다음 역이 내릴 역일 때 한 번 → 도착할 때 한 번 (1정거장 전이면 다음 역·도착 두 번). 고른 값은 이 폰에 기억
+(()=>{
+ const css=document.createElement('style');css.textContent=`
+.alk{margin:10px 0;padding:10px 12px;border-radius:14px;background:var(--fill)}
+.pkh+.alk,.rcard+.alk{margin:10px 12px 4px}
+.gpick .alk{margin:0 0 12px;padding:0;background:none}
+.alk>b{display:block;font-size:13px;font-weight:700;margin-bottom:7px}
+.alk .alr{display:flex;gap:6px}
+.alk button{flex:1;min-width:0;height:36px;border:0;border-radius:10px;background:var(--paper);color:var(--ink);font:inherit;font-size:13px;font-weight:600;white-space:nowrap;transition:background .15s,color .15s}
+.alk button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+.alk button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.alk small{display:block;margin-top:7px;font-size:12px;color:var(--ink2)}
+.alk button.alt{display:inline-block;flex:none;height:auto;margin-top:6px;padding:4px 0;background:none;color:var(--ink2);font-size:12px;font-weight:500;text-decoration:underline;text-underline-offset:2px}
+@media (prefers-reduced-motion:reduce){.alk button{transition:none}}`;document.head.appendChild(css);
+ const get=()=>{let k=1;try{k=+localStorage.getItem('alertK')||1}catch(e){}return Math.max(1,Math.min(3,Math.round(k)||1))};
+ const say=k=>k>1?`${k}정거장 전 · 다음 역 · 도착할 때`:'다음 역 · 도착할 때';
+ const html=()=>{const k=get();return `<div class="alk" role="group" aria-label="내리기 몇 정거장 전에 알릴까요"><b>🔔 내리기 몇 정거장 전에 알릴까요?</b><div class="alr">${[1,2,3].map(n=>`<button type="button" data-alk="${n}" aria-pressed="${n==k}">${n}정거장 전</button>`).join('')}</div><small>${say(k)} 진동과 함께 알려요</small><button type="button" class="alt" data-alt="1">10초 뒤 시험 알림 받기 (창을 닫고 기다려 보세요)</button></div>`};
+ window.ALK={get,say,html};
+ // 누르면: 이 폰에 기억 → 보이는 칸 모두 바꿈 → 켜 둔 하차 알림·길 안내에도 바로 반영 ('alk' 이벤트)
+ document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-alk],[data-alt]');if(!b)return;
+  if(b.dataset.alt){e.stopPropagation();e.preventDefault();test();return}e.stopPropagation();e.preventDefault();const k=+b.dataset.alk;
+  try{localStorage.setItem('alertK',String(k))}catch(x){}
+  document.querySelectorAll('[data-alk]').forEach(x=>x.setAttribute('aria-pressed',String(+x.dataset.alk==k)));document.querySelectorAll('.alk small').forEach(x=>x.textContent=say(k)+' 진동과 함께 알려요');
+  try{navigator.vibrate&&navigator.vibrate(40)}catch(x){}
+  window.dispatchEvent(new CustomEvent('alk',{detail:k}))},true);
+ // 시험 알림: 10초 뒤 서버가 휴대폰으로 보냄 → 창을 닫거나 화면을 꺼도 오는지, 진동이 울리는지 바로 확인
+ async function test(){let perm='denied';try{perm=!window.Notification?'denied':Notification.permission=='default'?await Notification.requestPermission():Notification.permission}catch(e){}
+  if(!window.Notification||!('PushManager' in window))return toast('이 브라우저는 창을 닫으면 알림을 못 받아요 · 아이폰·아이패드는 홈 화면에 추가한 앱에서 해 보세요',5000);
+  if(perm!='granted')return toast('알림이 막혀 있어요 · 주소창 왼쪽 아이콘 → 권한 → 알림을 허용해 주세요',5000);
+  const P=window.RPUSH;let ok=false;try{const s=P&&await P.subOf(await P.reg());if(s){const id='t'+Math.random().toString(36).slice(2,10)+Date.now().toString(36);
+   const j=await(await fetch('api/ride',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,sub:s.toJSON(),ev:[{at:Date.now()+10000,title:'🔔 시험 알림',body:'창을 닫아도 이렇게 와요. 내릴 때도 이렇게 알려 드려요',vib:[500,200,500,200,500],sticky:1}]})})).json();ok=!!(j&&j.ok)}}catch(e){}
+  toast(ok?'10초 뒤에 알림이 와요 · 지금 창을 닫거나 화면을 꺼 보세요':'시험 알림을 못 보냈어요 · 실시간 서버 주소로 열었을 때만 돼요',5000)}
+ // 열차 정보 판: 내릴 역 고르는 목록 위, 또는 켜 둔 하차 알림 카드 아래에 고르는 칸
+ const tr=window.trender;if(typeof tr=='function')window.trender=function(){const v=tr.apply(this,arguments);try{
+  if(pv=='train'&&!panel.querySelector('.alk')){const h=panel.querySelector('.pkh')||(RIDE&&panel.querySelector('.rcard'));if(h)h.insertAdjacentHTML('afterend',html())}
+  const ph=panel.querySelector('.pkh span');if(ph)ph.textContent=ph.textContent.replace('내리기 전 역에서 알려 드려요','알려 드려요');
+  const sp=RIDE&&panel.querySelector('.rcard span');if(sp)sp.textContent=sp.textContent.replace('내리기 전 역을 떠날 때 알려 드려요.',say(get())+' 진동과 함께 알려 드려요. 화면을 끄거나 창을 닫아도 와요.')}catch(e){}return v};
+})();
 (()=>{
  let RID=null;try{RID=localStorage.getItem('rideId')}catch(e){}
  const at=m=>Date.now()+(m-nowM())*60000;
@@ -268,20 +307,24 @@ function rtpDrawAll(S,x0,y0,x1,y1){const seen=new Set();
   return s||await r.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:k})}catch(e){return null}}
  window.RPUSH={reg,subOf}; // 길 안내도 같이 씀
  const local=[];const clearLocal=()=>local.splice(0).forEach(clearTimeout);
- const show=(r,e)=>{try{if(r&&window.Notification&&Notification.permission=='granted')r.showNotification(e.title,{body:e.body,tag:'ride',renotify:true,requireInteraction:!!e.sticky,icon:'icon-192.png',badge:'icon-192.png',vibrate:e.vib||[200,100,200]})}catch(x){}};
- // 보낼 알림들: 지금 / 내리기 전 역을 떠날 때 / 도착할 때 (시각은 열차 시간표 기준)
+ const show=(r,e)=>{try{if(e.vib&&document.visibilityState=='visible'&&navigator.vibrate)navigator.vibrate(e.vib)}catch(x){}try{if(r&&window.Notification&&Notification.permission=='granted')r.showNotification(e.title,{body:e.body,tag:'ride',renotify:true,requireInteraction:!!e.sticky,icon:'icon-192.png',badge:'icon-192.png',vibrate:e.vib||[200,100,200]})}catch(x){}};
+ // 보낼 알림들: 지금 / 고른 정거장 전 역을 떠날 때 / 내리기 전 역을 떠날 때 / 도착할 때 (시각은 열차 시간표 기준)
  function events(){const R=RIDE;if(!R)return null;const r=RUNS[R.ri],to=R.to,nm=r.path[to],d0=r.dep[R.j],arr=d0+r.cum[to],warn=d0+r.cum[to-1]+r.dw,q=rpos(r,R.j).q,left=Math.max(1,Math.round(arr-nowM()));
   const ev=[{at:Date.now(),title:'🔔 하차 알림을 켰어요',body:`${nm}에서 내려요 · ${to-q}정거장 · 약 ${left}분 뒤 (${hm(arr)} 도착)`}];
-  if(at(warn)>Date.now()+5000)ev.push({at:at(warn),title:`다음 역은 ${ieyo(nm)}`,body:'내릴 준비하세요',vib:[300,120,300,120,300],sticky:1});
-  ev.push({at:at(arr),title:`${nm} 도착`,body:'여기서 내리세요',vib:[400,150,400,150,400],sticky:1});
+  const kk=Math.min(ALK.get(),to-q),wk=kk>1?d0+r.cum[to-kk]+r.dw:0;
+  if(wk&&at(wk)>Date.now()+5000)ev.push({at:at(wk),title:`${nm}까지 ${kk}정거장 남았어요`,body:'미리 내릴 준비하세요',vib:[300,150,300]});
+  if(at(warn)>Date.now()+5000)ev.push({at:at(warn),title:`다음 역은 ${ieyo(nm)}`,body:'내릴 준비하세요',vib:[500,200,500,200,500],sticky:1});
+  ev.push({at:at(arr),title:`${nm} 도착`,body:'여기서 내리세요',vib:[800,200,800,200,800,200,800],sticky:1});
   return ev}
  const post=(o,keep)=>fetch('api/ride',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(o),keepalive:!!keep});
  function cancel(id){if(id)post({id,cancel:1},true).catch(()=>{})}
- async function start(){const ev=events();if(!ev)return;const old=RID,id=Math.random().toString(36).slice(2,10)+Date.now().toString(36);RID=id;try{localStorage.setItem('rideId',id)}catch(e){}
+ async function start(quiet){let ev=events();if(!ev)return;if(quiet&&ev.length>1)ev=ev.slice(1);const old=RID,id=Math.random().toString(36).slice(2,10)+Date.now().toString(36);RID=id;try{localStorage.setItem('rideId',id)}catch(e){}
   cancel(old);clearLocal();
   // 알림 허락은 하차역을 누른 그 순간에 물어야 함 (그래서 await 앞에서)
   let perm='denied';try{perm=!window.Notification?'denied':Notification.permission=='default'?await Notification.requestPermission():Notification.permission}catch(e){}
-  if(perm!='granted'){toast('알림을 허용하면 화면이 꺼져 있어도 내릴 역을 알려 드려요',4200);return}
+  if(perm!='granted'){toast(perm=='denied'?'알림이 막혀 있어요 · 주소창 왼쪽 아이콘 → 권한 → 알림을 허용하면 창을 닫아도 알려 드려요':'알림을 허용하면 화면이 꺼져 있어도 내릴 역을 알려 드려요',4800);
+   // 알림을 못 쓰면 이 페이지가 열려 있는 동안 진동으로라도
+   ev.slice(1).forEach(e=>local.push(setTimeout(()=>{if(RID==id){try{navigator.vibrate&&navigator.vibrate(e.vib||[300])}catch(x){}toast(e.title+' · '+e.body,5000)}},Math.max(0,e.at-Date.now()))));return}
   const r=await reg(),s=await subOf(r);let ok=false;
   if(s&&RID==id){try{const j=await(await post({id,sub:s.toJSON(),ev})).json();ok=!!(j&&j.ok)}catch(e){}}
   if(RID!=id)return;
@@ -289,6 +332,8 @@ function rtpDrawAll(S,x0,y0,x1,y1){const seen=new Set();
   if(!ok){show(r,ev[0]);ev.slice(1).forEach(e=>local.push(setTimeout(()=>{if(RID==id)show(r,e)},Math.max(0,e.at-Date.now()))))}}
  const rs=window.rideStart,rp=window.rideStop;
  if(typeof rs=='function')window.rideStart=function(){const b=RIDE;const v=rs.apply(this,arguments);if(RIDE&&RIDE!==b)start();return v};
+ // 몇 정거장 전을 바꾸면 켜 둔 하차 알림을 새 값으로 다시 맡김
+ window.addEventListener('alk',()=>{if(RIDE&&RID)start(true)});
  if(typeof rp=='function')window.rideStop=function(){cancel(RID);RID=null;clearLocal();try{localStorage.removeItem('rideId')}catch(e){}return rp.apply(this,arguments)};
 })();
 // ===== 길 안내 (네이버지도처럼) =====
@@ -305,13 +350,15 @@ function rtpDrawAll(S,x0,y0,x1,y1){const seen=new Set();
 #gbar .gt small{display:block;margin-top:1px;color:var(--ink2);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #gbar .gx{flex:none;border:0;background:var(--fill);color:var(--ink2);border-radius:10px;height:30px;padding:0 10px;font:inherit;font-size:12px;font-weight:600}
 #gbar .gp{display:flex;gap:3px;margin-top:6px}#gbar .gp i{flex:1;height:3px;border-radius:2px;background:var(--fill)}#gbar .gp i.on{background:var(--c,#00A84D)}
-.rgo{display:flex;gap:8px;margin:10px 0 4px}.rgo button{flex:1;height:44px;border:0;border-radius:12px;font:inherit;font-size:15px;font-weight:700;background:var(--ink);color:var(--paper)}
+.rgo{display:flex;gap:8px;margin:10px 12px 4px}.rgo+.alk{margin:8px 12px 4px}.rgo button{flex:1;height:44px;border:0;border-radius:12px;font:inherit;font-size:15px;font-weight:700;background:var(--ink);color:var(--paper)}
 .rgo button.off{background:var(--fill);color:var(--ink)}
-.gpick{margin:10px 0;padding:12px;border-radius:14px;background:var(--fill)}
+.gpick{margin:10px 12px;padding:12px;border-radius:14px;background:var(--fill)}
 .gpick h4{margin:0 0 8px;font-size:14px}.gpick p{margin:6px 0 0;font-size:12px;color:var(--ink2)}
 .gpick button.gi{display:flex;width:100%;align-items:center;gap:10px;margin-top:6px;padding:10px 12px;border:0;border-radius:12px;background:var(--paper);color:var(--ink);font:inherit;font-size:14px;text-align:left}
 .gpick button.gi b{flex:1;font-weight:700}.gpick button.gi em{font-style:normal;font-weight:700;color:var(--sig)}
 .gpick button.gs{margin-top:8px;border:0;background:none;color:var(--ink2);font:inherit;font-size:13px;text-decoration:underline}
+.gpick p.gw{margin-top:8px;padding:8px 10px;border-radius:10px;background:var(--paper);color:var(--ink);line-height:1.45}
+.gpick button.gi.go{justify-content:center;background:var(--ink);color:var(--paper)}.gpick button.gi.go b{flex:none}
 #rtov .rtd.me>svg:nth-child(2){filter:drop-shadow(0 0 3px #FF3B3B) drop-shadow(0 0 1px #FF3B3B)}`;document.head.appendChild(css);
  const ld=k=>{try{return JSON.parse(localStorage.getItem(k)||'null')}catch(e){return null}},sv=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
  let GD=ld('guide'),GLAST=null,GST=null,gT=0;
@@ -321,47 +368,67 @@ function rtpDrawAll(S,x0,y0,x1,y1){const seen=new Set();
  // 길찾기 결과를 붙잡아 둠
  const lo=window.legsOf;if(typeof lo=='function')window.legsOf=function(R){const o=lo.apply(this,arguments);GLAST={a:RS.a,b:RS.b,lg:o};return o};
  const rc=window.rcalc;if(typeof rc=='function')window.rcalc=function(){const v=rc.apply(this,arguments);try{inject()}catch(e){}return v};
- // 시간표로 계산한 시각 (실시간이 안 잡힐 때 씀): 다리마다 내리기 전 역을 떠날 때(w), 닿을 때(a)
+ // 시간표로 계산한 시각 (실시간이 안 잡힐 때 씀): 다리마다 역을 떠나는 시각들(dp), 내리기 전 역을 떠날 때(w), 닿을 때(a)
+ // 역 사이 시간 비율대로 탄 시간을 나눔 → 서버가 '몇 정거장 전'을 몇으로 바꿔도 그 시각을 앎
  function ttOf(lg,first){let tc=nowM();const out=[];lg.forEach((x,i)=>{
-  if(x.t=='ride'){const n=x.st.length,n2=i==lg.findIndex(y=>y.t=='ride')&&first?{t:nowM()+first/60}:nextTrain(x.st[0],x.k,x.st[1],tc),dep=n2?n2.t:tc+3,arr=dep+x.m,seg=((RG[x.k]||{})[x.st[n-2]]||{})[x.st[n-1]]||2;
-   out.push({w:ep(arr-seg),a:ep(arr)});tc=arr}else if(x.t=='walk')tc+=x.m||5;else tc+=3});return out}
+  if(x.t=='ride'){const n=x.st.length,n2=i==lg.findIndex(y=>y.t=='ride')&&first?{t:nowM()+first/60}:nextTrain(x.st[0],x.k,x.st[1],tc),dep=n2?n2.t:tc+3,arr=dep+x.m;
+   const g=x.st.slice(0,-1).map((v,j)=>((RG[x.k]||{})[v]||{})[x.st[j+1]]||2),S=g.reduce((a,b)=>a+b,0)||1;let c=0;const dp=g.map(v=>{const t=ep(dep+x.m*c/S);c+=v;return Math.round(t)});
+   out.push({w:Math.round(ep(arr-x.m*g[n-2]/S)),a:Math.round(ep(arr)),dp});tc=arr}else if(x.t=='walk')tc+=x.m||5;else tc+=3});return out}
  function legsFor(lg){const out=[];let walk=false;lg.forEach(x=>{if(x.t=='walk'){walk=true;return}if(x.t!='ride')return;out.push({k:x.k,line:L[x.k].n,sid:sidOf(x.k),st:x.st,rt:rtOk(x.k),walk});walk=false});return out}
  // 길찾기 결과에 '안내 시작' 버튼
  function inject(){const out=$('rres');if(!RTON||!out||!GLAST||GLAST.a!==RS.a||GLAST.b!==RS.b||out.querySelector('.rgo'))return;const lg=GLAST.lg;
   if(!lg.some(x=>x.t=='ride')||lg.some(x=>x.t=='hride'||x.t=='hxf'))return;const sum=out.querySelector('.rsum');if(!sum)return;
   const on=GD&&GD.a==RS.a&&GD.b==RS.b,d=document.createElement('div');d.className='rgo';
   d.innerHTML=on?'<button type="button" class="off" data-g="stop">안내 끝내기</button>':'<button type="button" data-g="go">🧭 안내 시작</button>';sum.after(d);
+  if(on)d.insertAdjacentHTML('afterend',ALK.html()); // 안내 중에도 몇 정거장 전을 바꿀 수 있게
   d.onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.g=='stop'){stop();rcalc()}else choose()}}
- // 탈 열차 고르기: 출발역에 곧 들어오는 실시간 열차 (가는 방면이 맞는 것만)
+ // 알림 허락: 누른 그 순간에 물어야 해서 버튼 누를 때 물어 두고, 시작할 때 답을 기다림
+ let PERM=null;
+ const permAsk=()=>{try{if(window.Notification&&Notification.permission=='default')PERM=Notification.requestPermission()}catch(e){}};
+ // 창을 닫아도 알림이 오는지 안내 (아이폰·아이패드는 홈 화면에 추가한 앱에서만 됨)
+ const permNote=()=>!window.Notification||!('PushManager' in window)?`<p class="gw">아이폰·아이패드는 Safari 공유 버튼 → '홈 화면에 추가'로 연 앱에서만 창을 닫아도 알림이 와요. 지금은 이 화면을 켜 두면 알려 드려요.</p>`
+  :Notification.permission=='denied'?`<p class="gw">알림이 막혀 있어요. 주소창 왼쪽 아이콘 → 권한 → 알림을 허용하면 창을 닫아도 알려 드려요.</p>`
+  :`<p>창을 닫거나 화면을 꺼도 알림이 와요.</p>`;
+ // 탈 열차 고르기: 출발역에 곧 들어오는 실시간 열차 (가는 방면이 맞는 것만). 맨 위에서 몇 정거장 전에 알릴지도 고름
  async function choose(){const lg=GLAST.lg,f=lg.find(x=>x.t=='ride'),out=$('rres');
-  // 알림 허락은 누른 그 순간에 물어야 함
-  try{if(window.Notification&&Notification.permission=='default')Notification.requestPermission()}catch(e){}
-  if(!rtOk(f.k))return start(null);
-  const box=document.createElement('div');box.className='gpick';box.innerHTML=`<h4>어느 열차를 타요?</h4><p>${esc(f.st[0])}역 ${esc(L[f.k].n)} ${esc(f.st[1])} 방면 · 실시간 도착정보를 불러오는 중…</p>`;
+  permAsk();
+  const box=document.createElement('div');box.className='gpick';
   const old=out.querySelector('.gpick');if(old)old.remove();(out.querySelector('.rgo')||out.firstChild).after(box);
+  let rows=[];box.onclick=e=>{const b=e.target.closest('button[data-i]');if(!b)return;const r=rows[+b.dataset.i];box.remove();start(r||null)};
+  if(!rtOk(f.k)){box.innerHTML=ALK.html()+`<button type="button" class="gi go" data-i="-1"><b>🧭 시간표로 안내 시작</b></button>`+permNote();return}
+  box.innerHTML=ALK.html()+`<h4>어느 열차를 타요?</h4><p>${esc(f.st[0])}역 ${esc(L[f.k].n)} ${esc(f.st[1])} 방면 · 실시간 도착정보를 불러오는 중…</p>`;
   const t0=Date.now();rtGet(f.st[0],1);
   for(let i=0;i<20;i++){const c=RTC[f.st[0]];if(c&&c.d&&c.d.rcv>=t0-500)break;await new Promise(r=>setTimeout(r,250))}
   const d=RTC[f.st[0]]&&RTC[f.st[0]].d,el=d?(Date.now()-d.rcv)/1000:0;
-  const rows=(d&&d.ok?d.rows:[]).filter(x=>RTID[x.subwayId]==f.k&&x.arvlCd!='2').filter(x=>{const b=String(x.trainLineNm||'').split(/\s+-\s+/)[1]||'';return rtPN(b.replace(/방면$/,''))==f.st[1]})
+  rows=(d&&d.ok?d.rows:[]).filter(x=>RTID[x.subwayId]==f.k&&x.arvlCd!='2').filter(x=>{const b=String(x.trainLineNm||'').split(/\s+-\s+/)[1]||'';return rtPN(b.replace(/방면$/,''))==f.st[1]})
    .map(x=>({no:x.btrainNo,dest:rtPN(x.bstatnNm||''),sec:rtSec(x,(+x._age||0)+el),x})).filter(x=>x.no).sort((a,b)=>a.sec-b.sec).slice(0,4);
   const ft=s=>s<=30?'곧 도착':s<90?'1분 뒤':Math.round(s/60)+'분 뒤';
-  box.innerHTML=`<h4>어느 열차를 타요?</h4>`+(rows.length?rows.map((r,i)=>`<button type="button" class="gi" data-i="${i}"><b>${esc(r.dest)}행 · ${esc(r.no)}열차</b><em>${ft(r.sec)}</em></button>`).join('')+`<p>탄 열차를 누르면 그 열차를 따라가며 알려 드려요.</p>`
-   :`<p>지금 ${esc(f.st[0])}역 실시간 도착정보가 없어요.</p>`)+`<button type="button" class="gs" data-i="-1">열차 안 고르고 시간표로 안내</button>`;
-  box.onclick=e=>{const b=e.target.closest('button');if(!b)return;const r=rows[+b.dataset.i];box.remove();start(r||null)}}
+  if(!box.isConnected)return;
+  box.innerHTML=ALK.html()+`<h4>어느 열차를 타요?</h4>`+(rows.length?rows.map((r,i)=>`<button type="button" class="gi" data-i="${i}"><b>${esc(r.dest)}행 · ${esc(r.no)}열차</b><em>${ft(r.sec)}</em></button>`).join('')+`<p>탄 열차를 누르면 그 열차를 따라가며 알려 드려요.</p>`
+   :`<p>지금 ${esc(f.st[0])}역 실시간 도착정보가 없어요.</p>`)+permNote()+`<button type="button" class="gs" data-i="-1">열차 안 고르고 시간표로 안내</button>`}
  async function start(r){const lg=GLAST.lg,legs=legsFor(lg);if(!legs.length)return;if(GD)stop(true);
   const id=Math.random().toString(36).slice(2,10)+Date.now().toString(36);
+  if(PERM){try{await Promise.race([PERM,new Promise(r=>setTimeout(r,20000))])}catch(e){}PERM=null}
   let sub=null;try{if(window.Notification&&Notification.permission=='granted'&&window.RPUSH){const s=await RPUSH.subOf(await RPUSH.reg());sub=s?s.toJSON():null}}catch(e){}
-  const body={id,sub,legs:legs.map(({line,sid,st,rt,walk})=>({line,sid,st,rt,walk})),train:r?r.no:null,dest:r?r.dest:'',tt:ttOf(lg,r?r.sec:0)};
+  const body={id,sub,legs:legs.map(({line,sid,st,rt,walk})=>({line,sid,st,rt,walk})),train:r?r.no:null,dest:r?r.dest:'',tt:ttOf(lg,r?r.sec:0),K:ALK.get()};
   let j=null;try{j=await(await fetch('api/guide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json()}catch(e){}
   if(!j||!j.ok){toast('길 안내를 시작하지 못했어요. 잠시 뒤 다시 해 주세요',3500);return}
-  GD={id,a:RS.a,b:RS.b,legs:legs.map(l=>({k:l.k,st:l.st})),push:!!j.push};sv('guide',GD);GST=j;
-  toast(j.push?'🧭 길 안내를 시작했어요 · 화면이 꺼져 있어도 알림으로 알려 드려요':'🧭 길 안내를 시작했어요 · 알림을 허용하면 화면이 꺼져 있어도 알려 드려요',4200);
+  GD={id,a:RS.a,b:RS.b,legs:legs.map(l=>({k:l.k,st:l.st})),push:!!j.push,lt:Math.max(0,...(j.log||[]).map(e=>+e.t||0))};sv('guide',GD);GST=j;
+  try{navigator.vibrate&&navigator.vibrate(60)}catch(e){}
+  toast(j.push?`🧭 길 안내를 시작했어요 · ${ALK.say(ALK.get())} 알려요. 창을 닫아도 와요`:'🧭 길 안내를 시작했어요 · 알림을 허용하면 창을 닫아도 알려 드려요 (지금은 이 화면을 켜 두세요)',4800);
   paint();poll();if(pv=='route')rcalc()}
  function stop(quiet){if(!GD)return;fetch('api/guide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:GD.id,cancel:1}),keepalive:true}).catch(()=>{});
   GD=null;GST=null;sv('guide',null);clearTimeout(gT);paint();if(!quiet)toast('길 안내를 끝냈어요')}
  async function poll(){clearTimeout(gT);if(!GD)return;try{const j=await(await fetch('api/guide?id='+encodeURIComponent(GD.id),{cache:'no-store'})).json();
-   if(j&&j.ok)GST=j;else if(j&&j.reason=='none'){GST=GST&&GST.done?GST:null;if(!GST){GD=null;sv('guide',null)}}}catch(e){}
+   if(j&&j.ok){GST=j;fresh(j.log)}else if(j&&j.reason=='none'){GST=GST&&GST.done?GST:null;if(!GST){GD=null;sv('guide',null)}}}catch(e){}
   paint();if(GD)gT=setTimeout(poll,document.visibilityState=='hidden'?30000:8000)}
+ // 서버가 새로 보낸 알림이 있으면 (화면을 보고 있을 때) 진동 + 안내 문구. 알림 자체는 서버가 휴대폰으로 보냄
+ function fresh(log){if(!GD||!Array.isArray(log))return;const nw=log.filter(e=>+e.t>(GD.lt||0));if(!nw.length)return;GD.lt=Math.max(...nw.map(e=>+e.t));sv('guide',GD);
+  if(document.visibilityState!='visible')return;const e=nw[nw.length-1];
+  try{if(e.vib&&navigator.vibrate)navigator.vibrate(e.vib)}catch(x){}toast(`🔔 ${e.title}${e.body?' · '+e.body:''}`,5000)}
+ // 몇 정거장 전을 바꾸면 하고 있는 안내에도 바로
+ window.addEventListener('alk',ev=>{if(!GD||!GST||GST.done)return;
+  fetch('api/guide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:GD.id,set:1,K:ev.detail})}).then(r=>r.json()).then(j=>{if(j&&j.ok){GST=j;paint()}}).catch(()=>{})});
  document.addEventListener('visibilitychange',()=>{if(document.visibilityState=='visible'&&GD)poll()});
  // 아래쪽 안내 바
  const bar=document.createElement('div');bar.id='gbar';bar.hidden=true;document.body.appendChild(bar);
@@ -372,7 +439,7 @@ function rtpDrawAll(S,x0,y0,x1,y1){const seen=new Set();
   let t='',sm='',PG='';
   if(s.done){t=`<b>${esc(GD.b)} 도착</b>`;sm='길 안내를 마쳤어요';setTimeout(()=>{if(GST&&GST.done){GD=null;GST=null;sv('guide',null);paint()}},30000)}
   else{const n=s.n||((lg.st||[]).length),left=s.at&&s.at.i>=0?n-1-s.at.i:null,end=s.li<s.legs-1?'환승':'하차';
-   if(s.mode=='tt')t=`<b>${esc(s.from)} → ${esc(s.to)}</b>`,sm=`시간표 기준으로 안내 중 · ${esc(s.to)} ${end}`;
+   if(s.mode=='tt')t=`<b>${esc(s.from)} → ${esc(s.to)}</b>`,sm=`시간표 기준 · ${left>0?`${esc(s.to)}까지 ${left}역 · `:''}${esc(s.to)} ${end}`;
    else if(!s.train)t=`<b>${esc(s.from)}에서 갈아탈 열차 찾는 중</b>`,sm=`${esc(s.line)} ${esc((lg.st||[])[1]||'')} 방면`;
    else if(!s.at||s.at.i<0)t=`<b>${esc(s.train)}열차 기다리는 중</b>`,sm=`${esc(s.dest?s.dest+'행 · ':'')}${s.at?'지금 '+esc(s.at.name)+' '+(SW[s.at.s]||''):esc(s.from)+'역에서 타요'}`;
    else t=`<b>지금 ${esc(s.at.name)} ${SW[s.at.s]||''}</b>`,sm=left>0?`${esc(s.to)}까지 ${left}역 · ${end} · ${esc(s.train)}열차`:`${esc(s.to)} 곧 도착 · ${end==='환승'?'갈아탈 준비하세요':'내릴 준비하세요'}`;
