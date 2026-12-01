@@ -29,10 +29,10 @@ self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch',e=>{if(e.request.mode!=='navigate')return;
  e.respondWith(fetch(e.request).catch(()=>new Response('<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>지하철 실시간</title><p style="font:16px system-ui,sans-serif;padding:32px 20px;line-height:1.6">인터넷에 연결되지 않았어요.<br>연결되면 다시 열어 주세요.</p>',{headers:{'Content-Type':'text/html; charset=utf-8'}})))});
 self.addEventListener('push',e=>{let d={};try{d=e.data?e.data.json():{}}catch(x){d={body:e.data?e.data.text():''}}
- e.waitUntil(self.registration.showNotification(d.title||'지하철 실시간',{body:d.body||'',tag:d.tag||'ride',renotify:true,requireInteraction:!!d.sticky,icon:'/icon-192.png',badge:'/icon-192.png',vibrate:d.vib||[200,100,200],data:{url:'/'}}))});
+ e.waitUntil(self.registration.showNotification(d.title||'지하철 실시간',{body:d.body||'',tag:d.tag||'ride',renotify:true,requireInteraction:!!d.sticky,silent:false,timestamp:Date.now(),icon:'/icon-192.png',badge:'/icon-192.png',vibrate:d.vib||[300,150,300],data:{url:'/'}}))});
 self.addEventListener('notificationclick',e=>{e.notification.close();e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(cs=>{for(const c of cs)if('focus' in c)return c.focus();return self.clients.openWindow('/')}))});
 `;
-// ↑ push: 서버가 보낸 하차 알림을 휴대폰 알림으로 띄움. notificationclick: 알림을 누르면 열려 있는 지도 창으로 (없으면 새로 열기)
+// ↑ push: 서버가 보낸 하차·길 안내 알림을 휴대폰 알림으로 띄움 (페이지를 닫아도 와요. 진동은 vib 패턴, 소리·진동 켜짐은 휴대폰 알림 설정을 따름). notificationclick: 알림을 누르면 열려 있는 지도 창으로 (없으면 새로 열기)
 
 // ---------- 아이콘 그리기: 파란 바탕에 하얀 전동차 앞모습 ----------
 function drawIcon(S, full) {
