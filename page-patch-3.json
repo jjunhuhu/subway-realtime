@@ -1,0 +1,14 @@
+{"ops":[
+[65186,65186,"/* 실시간 혼잡 표시 */\n.crl .crlv{display:inline-flex;align-items:center;gap:4px;margin-right:4px;font-size:11.5px;font-weight:700;color:var(--sig)}\n.crl .crlv::before{content:\"\";width:6px;height:6px;border-radius:50%;background:var(--sig)}\n.crl .sp{display:inline-block;width:1px;height:9px;background:currentColor;opacity:.35;margin:0 8px;vertical-align:0}\n"],
+[155570,155570,"window.crWant&&crWant(cur);"],
+[155847,155847,"${cr.live&&window.crNote?crNote(cr.live):`"],
+[155977,155977,"`}"],
+[231875,232048,"// 역 하루 이용객(승하차): 통계가 있으면 그 값, 없으면 노선 평균과 환승 노선 수로 어림\nfunction stDay(n,k){k=k||(ST[n]||[]).find(x=>!L[x].boat)||(ST[n]||[])[0];const reg=L[k]&&L[k].reg;let day=RDAY[n];if(!day"],
+[232208,232208,"return day}\nfunction stCrowd(n,k,ex,rush,mp){const d=new Date(),h=rush?8:window.EVH?.()??d.getHours(),wd=rush?3:d.getDay(),we=wd==0||wd==6,reg=L[k].reg;\n let day=stDay(n,k),est=!RDAY[n];"],
+[233287,233322," // 실시간: 그 역 몫의 최근 분당 승차 ÷ 어림 모형의 분당 승차 만큼 바로잡음 (출근시간 보기·행사 시뮬레이션·행사 날은 빼고)\n const lv=!rush&&em<=1&&(window.EVH?.()??null)==null&&window.CRLIVE?CRLIVE(n,day2*share/100*.5/60):null;if(lv)wait=Math.round(wait*lv.r);\n return {day,est,wait,we,nl,ev:em>1,live:lv"],
+[401391,401391,"window.crView&&crView();"],
+[401740,401779,"${window.CRCOV?'주요 역은 실시간, 나머지는 통계로 어림':'이용객 통계와 시간대로 어림'}"],
+[422742,422742,"// 그림 글자가 있을 때만 그 뒤 빈칸까지 지움 (그림 글자 없는 글 앞 빈칸은 그대로)\nconst EMO=/^\\s*(?:[\\u{1F000}-\\u{1FAFF}\\u{2600}-\\u{27BF}\\u{2B00}-\\u{2BFF}\\u{FE0F}\\u{200D}])+\\s*/u;\n"],
+[425292,425295,"EMO"],
+[425337,425380,"{const t=b.textContent,u=t.replace(EMJ,'');if(u!==t)b.textContent=u});if(e.classList.contains('crl'))sepIn(e"]
+]}

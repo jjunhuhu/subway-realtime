@@ -7,6 +7,8 @@
 //  GET  /api/arrivals?st=강남  → 서울시 실시간 도착정보를 받아 그대로 넘겨줌 (역마다 잠깐 저장해 두고 돌려씀)
 //  GET  /api/arrivals?ping=1  → 서버가 켜져 있는지, 인증키가 들어 있는지, 오늘 키별로 몇 번 물어봤는지 (렌더에선 서버가 10분마다 스스로 불러서 안 잠들게 함)
 //  GET  /api/positions?line=7호선 → 그 노선 열차들이 지금 어느 역에 있는지 (노선마다 잠깐 저장해 두고 돌려씀)
+//  GET  /api/crowd?st=강남        → 그 역 근처의 실시간 혼잡 (서울시 실시간 도시데이터. 주요 장소 근처 역만, 장소마다 10분 저장)
+//  GET  /api/crowd?list=1        → 실시간 혼잡이 되는 역 목록
 'use strict';
 const http = require('http');
 const fs = require('fs');
@@ -21,7 +23,9 @@ const KEY = (process.env.SEOUL_API_KEY || '').trim();
 // 열차 위치용 키를 따로 넣으면 위치 조회는 그 키로 해서 하루 한도를 따로 써요 (없으면 위 키를 같이 써요)
 const POS_KEY = (process.env.SEOUL_POS_KEY || '').trim() || KEY;
 const API_BASE = (process.env.SEOUL_API_BASE || 'http://swopenapi.seoul.go.kr').replace(/\/$/, '');
-const TTL = Math.max(10, +process.env.CACHE_SECONDS || 30) * 1000; // 같은 역은 이 시간 동안 다시 묻지 않음
+const TTL = Math.max(5, +process.env.CACHE_SECONDS || 15) * 1000; // 같은 역·노선은 이 시간 동안 다시 묻지 않음
+// 어느 키로 먼저 물을지: 위치 키(SEOUL_POS_KEY)가 갤러리 등록으로 조회 한도가 풀려서 도착정보도 위치 키로 먼저 물어봄. KEY_FIRST=arr 로 두면 예전처럼 도착정보는 도착정보 키로 먼저
+const KEY_FIRST = (process.env.KEY_FIRST || 'pos').trim();
 // 서버가 스스로 멈추는 하루 호출 수 (기본은 없음). 서울시가 "오늘 한도 끝"(ERROR-337)이라고 알려 주면 그 키는 그날 쉬어요.
 // 활용사례(갤러리)에 등록해서 한도가 풀린 키는 ERROR-337이 안 오니까 따로 바꿀 것 없이 계속 써요.
 const LIMIT = +process.env.DAILY_LIMIT || Infinity;
@@ -90,10 +94,10 @@ const pending = new Map(); // '종류|이름' → 진행 중인 요청
 
 const recptnMs = s => { const t = Date.parse(String(s || '').trim().replace(' ', 'T').replace(/\.\d+$/, '') + '+09:00'); return isNaN(t) ? null : t; };
 
-// 먼저 그 종류에 정해 둔 키로 묻고, 그 키가 오늘 한도에 걸렸으면 다른 키로 이어서 물어봄
+// 먼저 정해 둔 키(KEY_FIRST)로 묻고, 그 키가 오늘 한도에 걸렸으면 다른 키로 이어서 물어봄
 // (두 키 모두 '실시간 지하철' 인증키라 도착정보·열차 위치 어느 쪽에도 쓸 수 있어요)
 async function fetchApi(kind, name) {
-  const order = [...new Set((kind === 'pos' ? [POS_KEY, KEY] : [KEY, POS_KEY]).filter(Boolean))];
+  const order = [...new Set((kind === 'arr' && KEY_FIRST === 'arr' ? [KEY, POS_KEY] : [POS_KEY, KEY]).filter(Boolean))];
   const keys = order.filter(k => canUse(bname(k)));
   if (!keys.length) return { err: 'limit' };
   let last = { err: 'limit' };
@@ -176,6 +180,65 @@ function outRows(rows) {
   return rows.map(({ _t, ...o }) => ({ ...o, _age: _t ? Math.max(0, Math.min(600, Math.round((now - _t) / 1000))) : 0 }));
 }
 
+// ---------- 실시간 혼잡: 서울시 실시간 도시데이터 ----------
+// 서울 주요 121곳 중 지하철역이 있는 곳의 '실시간 인구 혼잡'과 '그 근처 역들의 최근 승하차 인원'(교통카드, 5분마다)을 받아 옴.
+// 열린데이터광장 '일반 인증키'를 렌더 환경 변수 SEOUL_CITY_KEY에 넣으면 켜져요. 장소마다 10분 동안 저장해 두고 돌려써요.
+// city-areas.json: 페이지 역 이름 → 물어볼 장소, 장소 → 그 장소에 묶인 역들 (승하차 인원은 이 역들 합계)
+const CITY_KEY = (process.env.SEOUL_CITY_KEY || '').trim();
+const CITY_BASE = (process.env.SEOUL_CITY_BASE || 'http://openapi.seoul.go.kr:8088').replace(/\/$/, '');
+const CITY_TTL = Math.max(5, +process.env.CITY_MINUTES || 10) * 60e3;
+const CITY_LIMIT = +process.env.CITY_LIMIT || 950; // 하루 호출 상한 (일반 인증키는 하루 1,000번 안팎)
+const CITY = readJSON(path.join(ROOT, 'city-areas.json'), { st: {}, areas: {} });
+const CITY_OWN = {}; // 장소 → 그 장소를 대표로 쓰는 역들
+for (const [s, a] of Object.entries(CITY.st || {})) (CITY_OWN[a] = CITY_OWN[a] || []).push(s);
+const cityCache = new Map(), cityPending = new Map();
+const num = v => { const n = Number(String(v ?? '').replace(/,/g, '')); return v != null && v !== '' && Number.isFinite(n) ? n : null; };
+const pair = (o, k) => { const lo = num(o[k + '_MIN']), hi = num(o[k + '_MAX']); return lo == null && hi == null ? null : [lo ?? hi, hi ?? lo]; };
+const first = v => (Array.isArray(v) ? v[0] : v) || {};
+
+async function cityFetch(area) {
+  today();
+  if (usage.off.city || (usage.n.city || 0) >= CITY_LIMIT) return { err: 'limit' };
+  useOne('city');
+  const url = `${CITY_BASE}/${encodeURIComponent(CITY_KEY)}/json/citydata/1/5/${encodeURIComponent(area)}`;
+  const ctl = new AbortController();
+  const tm = setTimeout(() => ctl.abort(), 12000);
+  try {
+    const r = await fetch(url, { signal: ctl.signal });
+    const j = await r.json();
+    const c = j.CITYDATA;
+    if (!c) {
+      const R = j.RESULT || j;
+      const code = String(R['RESULT.CODE'] || R.CODE || R.code || ''), msg = String(R['RESULT.MESSAGE'] || R.MESSAGE || R.message || '');
+      if (code === 'INFO-100' || /인증키/.test(msg)) return { err: 'key' };
+      if (/ERROR-33[67]|한도|초과/.test(code + msg)) { usage.off.city = 1; writeLater(USAGE_FILE, () => usage); return { err: 'limit' }; }
+      return { err: 'api', msg: (code + ' ' + msg).trim().slice(0, 120) || String(r.status) };
+    }
+    const p = first(c.LIVE_PPLTN_STTS), s = first(c.LIVE_SUB_PPLTN);
+    const sub = Object.keys(s).length ? {
+      on30: pair(s, 'SUB_30WTHN_GTON_PPLTN'), off30: pair(s, 'SUB_30WTHN_GTOFF_PPLTN'),
+      on10: pair(s, 'SUB_10WTHN_GTON_PPLTN'), off10: pair(s, 'SUB_10WTHN_GTOFF_PPLTN'),
+      on5: pair(s, 'SUB_5WTHN_GTON_PPLTN'), off5: pair(s, 'SUB_5WTHN_GTOFF_PPLTN'),
+      acOn: pair(s, 'SUB_ACML_GTON_PPLTN'), acOff: pair(s, 'SUB_ACML_GTOFF_PPLTN'),
+      cnt: num(s.SUB_STN_CNT), t: String(s.SUB_STN_TIME || ''),
+    } : null;
+    return { at: Date.now(), lvl: String(p.AREA_CONGEST_LVL || ''), msg: String(p.AREA_CONGEST_MSG || '').slice(0, 200),
+      ppl: pair(p, 'AREA_PPLTN'), ptime: String(p.PPLTN_TIME || ''), sub: sub && sub.on30 ? sub : null };
+  } catch (e) {
+    return { err: 'net' };
+  } finally {
+    clearTimeout(tm);
+  }
+}
+async function cityGet(area) {
+  const c = cityCache.get(area);
+  if (c && Date.now() - c.at < CITY_TTL) return c;
+  if (!cityPending.has(area)) cityPending.set(area, cityFetch(area).then(r => { if (!r.err) cityCache.set(area, r); return r; }).finally(() => cityPending.delete(area)));
+  const r = await cityPending.get(area);
+  if (r.err && c && Date.now() - c.at < 30 * 60e3) return { ...c, stale: true }; // 새로 못 받았으면 30분 안쪽 예전 값
+  return r;
+}
+
 // ---------- 서버 ----------
 const send = (res, code, body, type = 'application/json; charset=utf-8') => {
   res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
@@ -197,7 +260,7 @@ http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && p === '/api/arrivals') {
-      if (u.searchParams.has('ping')) { today(); return send(res, 200, { rt: true, key: !!KEY, today: { day: usage.day, n: usage.n, off: Object.keys(usage.off) } }); }
+      if (u.searchParams.has('ping')) { today(); return send(res, 200, { rt: true, key: !!KEY, city: !!CITY_KEY, today: { day: usage.day, n: usage.n, off: Object.keys(usage.off) } }); }
       const st = (u.searchParams.get('st') || '').trim().slice(0, 30);
       if (!st) return send(res, 400, { ok: false, reason: 'st' });
       if (!KEY) return send(res, 200, { ok: false, reason: 'nokey' });
@@ -213,6 +276,17 @@ http.createServer(async (req, res) => {
       const r = await getOne('pos', line);
       if (r.err) return send(res, 200, { ok: false, reason: r.err, msg: r.msg });
       return send(res, 200, { ok: true, line, at: r.at, stale: !!r.stale, rows: outRows(r.rows) });
+    }
+
+    if (req.method === 'GET' && p === '/api/crowd') {
+      if (u.searchParams.has('list')) return send(res, 200, { ok: true, key: !!CITY_KEY, st: Object.keys(CITY.st || {}) });
+      const st = (u.searchParams.get('st') || '').trim().slice(0, 30), area = (CITY.st || {})[st];
+      if (!area) return send(res, 200, { ok: false, reason: 'none' });
+      if (!CITY_KEY) return send(res, 200, { ok: false, reason: 'nokey' });
+      const r = await cityGet(area);
+      if (r.err) return send(res, 200, { ok: false, reason: r.err, msg: r.msg });
+      const { at, ...o } = r;
+      return send(res, 200, { ok: true, st, area, stns: CITY.areas[area] || [st], own: CITY_OWN[area] || [st], age: Math.round((Date.now() - at) / 1000), ...o });
     }
 
     if (req.method === 'GET' && pwa(p, res)) return;
@@ -239,25 +313,32 @@ if (SELF && process.env.KEEP_AWAKE !== '0') {
 // 결과가 적힌 새 판(result)과 똑같을 때만 쓰고, 조금이라도 다르면 원래 파일을 그대로 보내요.
 // 새 index.html을 통째로 올리면 base와 달라지니 그 파일을 그대로 보내요 (page-patch.json은 지워도 돼요).
 // 바뀐 부분이 크면 page-patch.json에 parts: ["page-patch-1.json", ...]로 조각 파일 이름을 적고, 조각마다 {"ops": [...]}를 넣어요.
+// 나중에 또 고치면 steps: [{parts, result}, {parts, result}]로 앞 판 위에 작은 조각만 더 얹어요 (큰 조각을 다시 안 올려도 돼요).
 const blobSha = b => require('crypto').createHash('sha1').update(`blob ${b.length}\0`).update(b).digest('hex');
 let patched = null; // { from, buf }
 function patchPage(buf) {
   try {
     if (patched && patched.from.equals(buf)) return patched.buf;
-    let P = readJSON(path.join(ROOT, 'page-patch.json'), null);
-    // 바뀐 부분이 크면 여러 파일로 나눠 둠 (parts). 순서대로 이어 붙여 씀. 하나라도 없으면 결과가 달라져서 원래 파일을 보냄
-    if (P && Array.isArray(P.parts)) P = { ...P, ops: P.parts.flatMap(f => (readJSON(path.join(ROOT, path.basename(String(f))), {}) || {}).ops || []) };
-    if (!P || !Array.isArray(P.ops) || blobSha(buf) !== P.base) return buf;
-    const out = []; let at = 0;
-    for (const [s, e, r] of P.ops) {
-      if (!(s >= at && e >= s && e <= buf.length)) return buf;
-      out.push(buf.subarray(at, s), Buffer.from(r, 'utf8')); at = e;
+    const P = readJSON(path.join(ROOT, 'page-patch.json'), null);
+    if (!P || blobSha(buf) !== P.base) return buf;
+    // 단계(steps)가 있으면 차례로 덧입힘: 앞 단계 결과 위에 다음 단계의 바뀐 부분. 단계마다 결과가 적힌 판과 같아야 넘어감
+    const steps = Array.isArray(P.steps) ? P.steps : [P];
+    let cur = buf;
+    for (const st of steps) {
+      // 바뀐 부분이 크면 여러 파일로 나눠 둠 (parts). 순서대로 이어 붙여 씀. 하나라도 없으면 결과가 달라져서 원래 파일을 보냄
+      const ops = Array.isArray(st.parts) ? st.parts.flatMap(f => (readJSON(path.join(ROOT, path.basename(String(f))), {}) || {}).ops || []) : st.ops;
+      if (!Array.isArray(ops)) return buf;
+      const out = []; let at = 0;
+      for (const [s, e, r] of ops) {
+        if (!(s >= at && e >= s && e <= cur.length)) return buf;
+        out.push(cur.subarray(at, s), Buffer.from(r, 'utf8')); at = e;
+      }
+      out.push(cur.subarray(at));
+      cur = Buffer.concat(out);
+      if (blobSha(cur) !== st.result) return buf;
     }
-    out.push(buf.subarray(at));
-    const nb = Buffer.concat(out);
-    if (blobSha(nb) !== P.result) return buf;
-    patched = { from: buf, buf: nb };
-    return nb;
+    patched = { from: buf, buf: cur };
+    return cur;
   } catch (e) {
     return buf;
   }
