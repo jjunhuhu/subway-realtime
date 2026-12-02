@@ -65,8 +65,8 @@ function rtpVis(x0,y0,x1,y1){const key=[x0,y0,x1,y1].map(v=>Math.round(v/15)).jo
    const dx=q[0]-p[0],dy=q[1]-p[1],t=Math.max(0,Math.min(1,((cx-p[0])*dx+(cy-p[1])*dy)/((dx*dx+dy*dy)||1))),d=Math.hypot(p[0]+dx*t-cx,p[1]+dy*t-cy);if(d<best)best=d}}
   if(best<Infinity)out.push([k,best])}
  return RTPV=out.sort((a,b)=>a[1]-b[1]).slice(0,RTPMAX).map(a=>a[0])}
-const rtpIv=()=>flt?15000:20000,rtpFresh=()=>flt?60000:90000;
-setInterval(()=>{if(!rtpBase())return;RTPV.forEach(k=>{const c=RTPD[k]=RTPD[k]||{f:0,busy:false,d:null};if(c.busy||Date.now()-c.f<rtpIv())return;c.busy=true;
+const rtpIv=k=>window.GUIDE&&GUIDE.line&&GUIDE.line()==k?6000:flt?15000:20000,rtpFresh=()=>flt?60000:90000; // 하차 알림·길 안내로 따라가는 열차의 노선은 6초마다
+setInterval(()=>{if(!rtpBase())return;RTPV.forEach(k=>{const c=RTPD[k]=RTPD[k]||{f:0,busy:false,d:null};if(c.busy||Date.now()-c.f<rtpIv(k))return;c.busy=true;
  fetch('api/positions?line='+encodeURIComponent(L[k].n),{cache:'no-store'}).then(r=>r.json()).then(j=>{j.rcv=Date.now();c.d=j}).catch(()=>{}).finally(()=>{c.busy=false;c.f=Date.now();window.TQ&&TQ()})})},1000);
 const rtpRows=k=>(RTPD[k].d.rows||[]).filter(x=>RTID[x.subwayId]==k&&(+x._age||0)<590);
 // 낮에 열차가 하나도 안 오면 실시간 정보가 빠진 걸로 보고 계산 위치를 그대로 둠. 밤(23시~5시 반)에는 운행이 끝난 걸로 보고 비워 둠
@@ -131,10 +131,13 @@ const rtsRM=window.matchMedia?matchMedia('(prefers-reduced-motion: reduce)'):{ma
 // 역 사이 운행 시간(초). 처음엔 노선마다 시간표 어림의 평균 ×0.8 (서울 지하철은 한 역에 2분 안팎)로 시작해서,
 // 실시간 열차가 실제로 역과 역 사이를 달린 시간을 볼 때마다 그 구간과 노선 평균을 고침
 const RTL={},RTO={},RDW=25;
+// 다음 역 보고가 아직 안 왔을 때: 역에 먼저 가서 서 있지 않고 마지막 RSW초 거리는 점점 느려지며 다가감 (보고가 오면 그때 들어가 섬)
+// → 지도에서 역에 서는 때와 서울시가 '도착'을 알리는 때(하차 알림이 오는 때)가 맞음
+const RSW=18,rtsSoft=(v,m)=>v<=m-RSW?v:m-RSW*Math.exp(-(v-(m-RSW))/RSW);
 function rtsLine(k){if(RTL[k]==null){const a=L[k].a,id={};let s=0,n=0;
   RUNS.forEach(r=>{if(r.k!=k||r.ix||r.l.boat)return;for(let q=0;q+1<r.path.length;q++)id[r.path[q]+'|'+r.path[q+1]]=(r.cum[q+1]-r.cum[q])*60});
   for(let i=1;i<a.length;i++){const v=id[a[i-1]+'|'+a[i]]||id[a[i]+'|'+a[i-1]];if(v){s+=v;n++}}
-  RTL[k]=Math.max(50,Math.min(400,(n?s/n:150)*.8-RDW))}
+  RTL[k]=Math.max(50,Math.min(400,(n?s/n:150)*.9-RDW))}
  return RTL[k]}
 const segT=(k,a,b)=>RTO[k+'|'+a+'|'+b]||RTO[k+'|'+b+'|'+a]||rtsLine(k);
 function rtsLearn(k,a,b,obs){if(!(obs>=30&&obs<=600))return;const id=k+'|'+a+'|'+b,o=RTO[id];RTO[id]=o?o*.5+obs*.5:obs;RTL[k]=rtsLine(k)*.85+obs*.15}
@@ -178,12 +181,14 @@ function rtsSync(T,k,x,t0){const s=rtPN(x.statnNm),st=String(x.trainSttus);if(!P
    if(ia<0||js<0)continue;R=Q;j=js;const run1=ia+1<Q.S.length?Q.S[ia+1]-Q.S[ia]-Q.w[ia]:0;
    cur=Q.S[ia]+(e<w0||!run0||!run1?Math.min(e,Q.w[ia]):Q.w[ia]+(e-w0)/run0*run1);break}}
  if(!R){R=rtsRoute(k,x,s);if(!R)return null;j=R.i0}
- const rep=rtsAt(R,j,st),max=R.S[Math.min(j+1,R.S.length-1)],tg=Math.min(max,rep+Math.max(0,Date.now()-t0)/1000);
+ // 보고 뒤 어디까지 미리 가도 되는지: 전역 출발(3)이면 그 역에 닿기 전까지, 진입(0)이면 그 역 정차까지, 도착·출발이면 다음 역에 닿기 전까지
+ const LS=R.S.length-1,max=st=='3'?R.S[j]:st=='0'?Math.min(R.S[j]+R.w[j],R.S[LS]):R.S[Math.min(j+1,LS)];
+ const rep=rtsAt(R,j,st),tg=rtsSoft(rep+Math.max(0,Date.now()-t0)/1000,max);
  if(cur==null||Math.abs(tg-cur)>100)cur=tg;
  const dep=st=='2'?{s,t:t0}:st=='3'&&j>0?{s:R.r[j-1],t:t0}:got?null:T&&T.dep;
  return {a:T?T.a:null,R,tau:cur,rep,t0,max,dep}}
 // 목표보다 늦으면 조금 빨리(최대 6배), 앞서면 천천히 (8초 넘게 앞서면 그 자리에서 기다림). 오래 화면을 떠났다 오면 바로 그 자리로
-function rtsStep(T,dt,now){const tg=Math.min(T.max,T.rep+Math.max(0,now-T.t0)/1000),g=tg-T.tau;
+function rtsStep(T,dt,now){const tg=rtsSoft(T.rep+Math.max(0,now-T.t0)/1000,T.max),g=tg-T.tau;
  if(g>100){T.tau=tg;return}T.tau+=dt*(g>0?Math.min(6,1+g/6):Math.max(0,1+g/8))}
 // 실시간 열차는 지도 위에 얹은 투명한 판(#rtov)에 열차마다 작은 조각으로 따로 올려서 그림.
 // 지도 SVG 안에서 열차를 움직이면 지도 전체를 다시 그려서 폰이 힘든데, 따로 올린 조각은 자리만 옮기면 돼서(다시 그리지 않음) 매 프레임 움직여도 가벼움.
@@ -421,12 +426,12 @@ function rtpDrawAll(S,x0,y0,x1,y1){const seen=new Set();
   const tail=j.push?`${ALK.say(ALK.get())} 알려요. 창을 닫아도 와요`:'알림을 허용하면 창을 닫아도 알려 드려요 (지금은 이 화면을 켜 두세요)';
   toast((o.msg||'🧭 길 안내를 시작했어요')+' · '+tail,4800);
   paint();poll();if(pv=='route')rcalc();return j}
- window.GUIDE={begin,stop:q=>stop(q),state:()=>({GD,GST}),permAsk};
+ window.GUIDE={begin,stop:q=>stop(q),state:()=>({GD,GST}),permAsk,line:()=>GD&&GST&&!GST.done&&GST.train?((GD.legs[Math.min(GST.li,GD.legs.length-1)]||{}).k||null):null};
  function stop(quiet){if(!GD)return;fetch('api/guide',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:GD.id,cancel:1}),keepalive:true}).catch(()=>{});
   GD=null;GST=null;sv('guide',null);clearTimeout(gT);paint();if(!quiet)toast('길 안내를 끝냈어요')}
  async function poll(){clearTimeout(gT);if(!GD)return;try{const j=await(await fetch('api/guide?id='+encodeURIComponent(GD.id),{cache:'no-store'})).json();
    if(j&&j.ok){GST=j;fresh(j.log);stamp()}else if(j&&j.reason=='none'){GST=GST&&GST.done?GST:null;if(!GST){GD=null;sv('guide',null)}}}catch(e){}
-  paint();if(GD)gT=setTimeout(poll,document.visibilityState=='hidden'?30000:8000)}
+  paint();if(GD)gT=setTimeout(poll,document.visibilityState=='hidden'?30000:4000)}
  // 지나간 역은 🥈 은색, 내린 역은 🥇 금색 도장 (열차 판 하차 알림과 같게). 처음 탄 역은 빼고
  function stamp(){if(!GD||!GST||typeof stampUp!='function')return;const s=GST,T=[],put=(n,kd)=>{const key=kd+n;if(GD.stp[key])return;GD.stp[key]=1;const g=stampUp(n,kd);if(g)T.push(...g)};
   GD.stp=GD.stp||{};const upto=s.done?GD.legs.length:s.li;
