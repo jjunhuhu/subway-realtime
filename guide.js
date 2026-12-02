@@ -68,7 +68,7 @@ module.exports = function makeGuide({ getPos, getArr, pushTo, REV }) {
         const i = idxIn(x.statnNm, L.st), s = String(x.trainSttus); G.mode = 'rt';
         if (i >= 0) {
           G.at = { i, s, name: L.st[i], t: now }; G.seen = now;
-          if (i === n - 1 && (s === '0' || s === '1' || s === '2')) return arrive(); // 내릴 역에 들어오는 중(진입)부터 '도착' 알림 → 문 열릴 때쩤 폰에 옴
+          if (i === n - 1 && (s === '0' || s === '1' || s === '2')) return arrive(); // 내릴 역에 들어오는 중(진입)부터 '도착' 알림 → 문 열릴 때쯤 폰에 옴
           const d = s === '2' ? i : i - 1; // 마지막으로 떠난 역: 출발(2)이면 그 역, 진입·도착·전역 출발이면 그 앞 역
           if (d >= 0) near(n - 1 - d); // 타는 역을 떠난 뒤부터만
         } else if (G.at && G.at.i >= n - 2) return arrive(); // 내릴 역을 이미 지나감 (그 사이 보고를 놓침)
