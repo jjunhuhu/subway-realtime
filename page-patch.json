@@ -25,6 +25,12 @@
     "page-patch-5.json"
    ],
    "result": "7921ed28a4b22fd5b71c78b00c5367877d88cfef"
+  },
+  {
+   "parts": [
+    "page-patch-6.json"
+   ],
+   "result": "168432cfde370dae945e7d577cf636c6e4fde3b4"
   }
  ]
 }
