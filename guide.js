@@ -5,7 +5,7 @@
 'use strict';
 
 const GUIDES = new Map(); // id → 안내 하나
-const TICK = 15000;       // 15초마다 확인 (열차 위치는 노선마다 15초 동안 저장해 두고 같이 써서, 사람이 늘어도 서울시 조회는 그대로)
+const TICK = 5000;        // 5초마다 확인 (열차 위치는 노선마다 5초 동안 저장해 두고 같이 써서, 사람이 늘어도 서울시 조회는 그대로)
 
 // 받침 따라 조사: 강남이에요/청량리예요, 5호선으로/2호선으로
 const jong = w => { const c = String(w).charCodeAt(String(w).length - 1) - 0xAC00; return c >= 0 && c < 11172 ? c % 28 : -1; };
@@ -68,7 +68,7 @@ module.exports = function makeGuide({ getPos, getArr, pushTo, REV }) {
         const i = idxIn(x.statnNm, L.st), s = String(x.trainSttus); G.mode = 'rt';
         if (i >= 0) {
           G.at = { i, s, name: L.st[i], t: now }; G.seen = now;
-          if (i === n - 1 && (s === '1' || s === '2')) return arrive();
+          if (i === n - 1 && (s === '0' || s === '1' || s === '2')) return arrive(); // 내릴 역에 들어오는 중(진입)부터 '도착' 알림 → 문 열릴 때쩤 폰에 옴
           const d = s === '2' ? i : i - 1; // 마지막으로 떠난 역: 출발(2)이면 그 역, 진입·도착·전역 출발이면 그 앞 역
           if (d >= 0) near(n - 1 - d); // 타는 역을 떠난 뒤부터만
         } else if (G.at && G.at.i >= n - 2) return arrive(); // 내릴 역을 이미 지나감 (그 사이 보고를 놓침)
