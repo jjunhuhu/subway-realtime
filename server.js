@@ -30,6 +30,7 @@ const KEY = (process.env.SEOUL_API_KEY || '').trim();
 const POS_KEY = (process.env.SEOUL_POS_KEY || '').trim() || KEY;
 const API_BASE = (process.env.SEOUL_API_BASE || 'http://swopenapi.seoul.go.kr').replace(/\/$/, '');
 const TTL = Math.max(5, +process.env.CACHE_SECONDS || 15) * 1000; // 같은 역·노선은 이 시간 동안 다시 묻지 않음
+const POS_TTL = Math.max(3, +process.env.POS_SECONDS || 5) * 1000; // 열차 위치는 더 자주 (하차 알림이 늦지 않게. 위치 키는 조회 한도가 풀림)
 // 어느 키로 먼저 물을지: 위치 키(SEOUL_POS_KEY)가 갤러리 등록으로 조회 한도가 풀려서 도착정보도 위치 키로 먼저 물어봄. KEY_FIRST=arr 로 두면 예전처럼 도착정보는 도착정보 키로 먼저
 const KEY_FIRST = (process.env.KEY_FIRST || 'pos').trim();
 // 서버가 스스로 멈추는 하루 호출 수 (기본은 없음). 서울시가 "오늘 한도 끝"(ERROR-337)이라고 알려 주면 그 키는 그날 쉬어요.
@@ -164,7 +165,7 @@ async function arrivals(st) {
 async function getOne(kind, name) {
   const id = kind + '|' + name;
   const c = cache.get(id);
-  if (c && Date.now() - c.at < TTL) return c;
+  if (c && Date.now() - c.at < (kind === 'pos' ? POS_TTL : TTL)) return c;
   if (!pending.has(id)) {
     pending.set(id, fetchApi(kind, name).then(res => {
       if (!res.err) cache.set(id, res);
